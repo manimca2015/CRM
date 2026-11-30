@@ -35,8 +35,23 @@ export function stripPort(host: string) {
   return host.trim().toLowerCase().replace(/:\d+$/, "")
 }
 
+/**
+ * Reduces whatever was configured to a bare `host[:port]`. People paste full
+ * URLs into this setting ("https://app.example.com/"), and a scheme or slash
+ * left in would corrupt every URL and host comparison built from it.
+ */
+export function normalizeRootDomain(value: string | undefined | null) {
+  const host = (value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "") // scheme
+    .replace(/[/?#].*$/, "") // path, query, fragment
+    .replace(/^[^@]*@/, "") // credentials
+  return host || "localhost:3000"
+}
+
 export function getRootDomain() {
-  return (process.env.NEXT_PUBLIC_ROOT_DOMAIN || "localhost:3000").toLowerCase()
+  return normalizeRootDomain(process.env.NEXT_PUBLIC_ROOT_DOMAIN)
 }
 
 /** Hosts where `?tenant=slug` (remembered in a cookie) picks the tenant. */

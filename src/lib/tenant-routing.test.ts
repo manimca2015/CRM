@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isValidSlug, resolveSite, tenantUrl } from "./tenant-routing"
+import { isValidSlug, normalizeRootDomain, resolveSite, tenantUrl } from "./tenant-routing"
 
 const root = "yourcrm.com"
 
@@ -104,5 +104,32 @@ describe("tenantUrl", () => {
     const tenant = { slug: "acme", customDomain: "crm.client.com" }
     expect(tenantUrl(tenant, "/", "yourcrm.com")).toBe("https://acme.yourcrm.com/")
     expect(tenantUrl({ ...tenant, domainVerified: true }, "/", "yourcrm.com")).toBe("https://crm.client.com/")
+  })
+})
+
+describe("normalizeRootDomain", () => {
+  it("keeps a bare host, with or without a port", () => {
+    expect(normalizeRootDomain("yourcrm.com")).toBe("yourcrm.com")
+    expect(normalizeRootDomain("localhost:3000")).toBe("localhost:3000")
+  })
+
+  it("strips a pasted scheme, trailing slash, path and stray whitespace", () => {
+    expect(normalizeRootDomain("https://crm-fawn-omega-54.vercel.app")).toBe("crm-fawn-omega-54.vercel.app")
+    expect(normalizeRootDomain(" HTTPS://YourCRM.com/ ")).toBe("yourcrm.com")
+    expect(normalizeRootDomain("http://localhost:3000/login?x=1#top")).toBe("localhost:3000")
+    expect(normalizeRootDomain("yourcrm.com/")).toBe("yourcrm.com")
+  })
+
+  it("falls back to localhost when unset or empty", () => {
+    expect(normalizeRootDomain(undefined)).toBe("localhost:3000")
+    expect(normalizeRootDomain("")).toBe("localhost:3000")
+    expect(normalizeRootDomain("https://")).toBe("localhost:3000")
+  })
+
+  it("yields a workspace URL with a single scheme", () => {
+    const root = normalizeRootDomain("https://crm-fawn-omega-54.vercel.app")
+    expect(tenantUrl({ slug: "wezigns" }, "/login", root)).toBe(
+      "https://crm-fawn-omega-54.vercel.app/login?tenant=wezigns"
+    )
   })
 })
