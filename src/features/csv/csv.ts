@@ -1,0 +1,227 @@
+import type { CustomFieldDef } from "@/db/schema"
+import { coerceCustomFields, type CustomFieldValues } from "@/features/contacts/custom-fields"
+
+// CSV import/export logic for contacts. Pure (no database, no DOM), so the
+// same validation runs in the browser for the preview and again on the server
+// before anything is written.
+
+export const MAX_IMPORT_BYTES = 5 * 1024 * 1024
+export const MAX_IMPORT_ROWS = 10_000
+/** Longest cell the server accepts; anything longer is not contact data. */
+export const MAX_CELL_LENGTH = 2_000
+
+export const FIELD_LIMITS = { firstName: 100, lastName: 100, email: 254, phone: 50, company: 200 }
+
+// --- Export ---------------------------------------------------------------
+
+/**
+ * Spreadsheet apps evaluate cells that start with = + - @ (or a tab / carriage
+ * return followed by one). A leading apostrophe makes the cell plain text.
+ */
+export function neutralizeFormula(value: string): string {
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+}
+
+export function csvCell(value: unknown): string {
+  if (value === null || value === undefined) return ""
+  const text = neutralizeFormula(String(value))
+  return /[",\r\n]|^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+export function csvRow(values: unknown[]): string {
+  return `${values.map(csvCell).join(",")}\r\n`
+}
+
+// --- Import: mapping ------------------------------------------------------
+
+export type ImportTarget = { key: string; label: string }
+
+const BUILT_IN_TARGETS: Array<ImportTarget & { aliases: string[] }> = [
+  { key: "firstName", label: "First name", aliases: ["firstname", "first", "givenname", "forename"] },
+  { key: "lastName", label: "Last name", aliases: ["lastname", "last", "surname", "familyname"] },
+  { key: "fullName", label: "Full name (split into first and last)", aliases: ["name", "fullname", "contact", "contactname"] },
+  { key: "email", label: "Email", aliases: ["email", "emailaddress", "mail", "workemail"] },
+  { key: "phone", label: "Phone", aliases: ["phone", "phonenumber", "mobile", "mobilephone", "tel", "telephone", "cell"] },
+  { key: "company", label: "Company", aliases: ["company", "companyname", "organization", "organisation", "account", "employer"] },
+]
+
+const customTargetKey = (key: string) => `custom:${key}`
+const normalizeHeader = (header: string) => header.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
+
+/** Everything a CSV column can be imported into, in display order. */
+export function importTargets(defs: CustomFieldDef[]): ImportTarget[] {
+  return [
+    ...BUILT_IN_TARGETS.map(({ key, label }) => ({ key, label })),
+    ...defs.map((def) => ({ key: customTargetKey(def.key), label: def.label })),
+  ]
+}
+
+/**
+ * Guesses a target for each CSV column from its header. Returns one entry per
+ * column (null = don't import); a target is only ever given to one column.
+ */
+export function autoMapColumns(headers: string[], targets: ImportTarget[]): Array<string | null> {
+  const aliasToTarget = new Map<string, string>()
+  for (const target of targets) {
+    const builtIn = BUILT_IN_TARGETS.find((t) => t.key === target.key)
+    if (builtIn) {
+      for (const alias of builtIn.aliases) aliasToTarget.set(alias, target.key)
+    } else {
+      // Custom field: match its label or its key.
+      aliasToTarget.set(normalizeHeader(target.label), target.key)
+      aliasToTarget.set(normalizeHeader(target.key.slice("custom:".length)), target.key)
+    }
+  }
+  // Built-in names win over a custom field that happens to share a label.
+  for (const builtIn of BUILT_IN_TARGETS) {
+    for (const alias of builtIn.aliases) aliasToTarget.set(alias, builtIn.key)
+  }
+
+  const used = new Set<string>()
+  return headers.map((header) => {
+    const target = aliasToTarget.get(normalizeHeader(header))
+    if (!target || used.has(target)) return null
+    used.add(target)
+    return target
+  })
+}
+
+/** Why this column mapping cannot be imported, or null when it can. */
+export function mappingProblems(columns: Array<string | null>, targets: ImportTarget[]): string | null {
+  const known = new Set(targets.map((target) => target.key))
+  const seen = new Set<string>()
+  for (const column of columns) {
+    if (column === null) continue
+    if (!known.has(column)) return `Unknown field "${column}" in the column mapping.`
+    if (seen.has(column)) {
+      const label = targets.find((target) => target.key === column)?.label ?? column
+      return `"${label}" is mapped to more than one column.`
+    }
+    seen.add(column)
+  }
+  if (!seen.has("firstName") && !seen.has("fullName")) {
+    return "Map a column to First name or Full name."
+  }
+  return null
+}
+
+export function checkImportSize(file: { bytes: number; rows: number }): string | null {
+  if (file.bytes > MAX_IMPORT_BYTES) {
+    return "That file is larger than 5 MB. Split it into smaller files and import them one at a time."
+  }
+  if (file.rows === 0) return "That file has no rows to import."
+  if (file.rows > MAX_IMPORT_ROWS) {
+    return `That file has ${file.rows.toLocaleString("en-US")} rows. Import up to 10,000 rows at a time.`
+  }
+  return null
+}
+
+// --- Import: validation ---------------------------------------------------
+
+export type ImportRecord = {
+  /** Line in the source file (the header is line 1). */
+  line: number
+  firstName: string
+  lastName: string
+  email: string | null
+  phone: string | null
+  company: string | null
+  customFields: CustomFieldValues
+}
+
+export type RowError = { line: number; message: string }
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** Trims a cell and undoes the apostrophe our own export adds in front of = + - @. */
+function cleanCell(value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : ""
+  return /^'[=+\-@]/.test(text) ? text.slice(1) : text
+}
+
+/**
+ * Checks every row against the column mapping. Invalid rows are reported with
+ * their line number and left out of `valid`; nothing is truncated or guessed.
+ * A repeated email keeps its first row and rejects the later ones.
+ */
+export function validateImportRows(input: {
+  columns: Array<string | null>
+  rows: string[][]
+  /** Source line for each row. Defaults to row index + 2 (after the header). */
+  lines?: number[]
+  defs: CustomFieldDef[]
+}): { valid: ImportRecord[]; errors: RowError[] } {
+  const { columns, rows, lines, defs } = input
+  const valid: ImportRecord[] = []
+  const errors: RowError[] = []
+  const emailLines = new Map<string, number>()
+
+  rows.forEach((row, index) => {
+    const line = lines?.[index] ?? index + 2
+    if (!Array.isArray(row) || row.length !== columns.length) {
+      errors.push({
+        line,
+        message: `Expected ${columns.length} columns but found ${Array.isArray(row) ? row.length : 0}.`,
+      })
+      return
+    }
+
+    const cells: Record<string, string> = {}
+    const custom: Record<string, string> = {}
+    columns.forEach((target, column) => {
+      if (target === null) return
+      const value = cleanCell(row[column])
+      if (target.startsWith("custom:")) custom[target.slice("custom:".length)] = value
+      else cells[target] = value
+    })
+
+    let firstName = cells.firstName ?? ""
+    let lastName = cells.lastName ?? ""
+    if (cells.fullName) {
+      const [first, ...rest] = cells.fullName.split(/\s+/)
+      if (!firstName) firstName = first
+      if (!lastName) lastName = rest.join(" ")
+    }
+    const email = (cells.email ?? "").toLowerCase()
+    const phone = cells.phone ?? ""
+    const company = cells.company ?? ""
+
+    const problems: string[] = []
+    if (!firstName) problems.push("First name is missing.")
+    if (firstName.length > FIELD_LIMITS.firstName) problems.push("First name is too long.")
+    if (lastName.length > FIELD_LIMITS.lastName) problems.push("Last name is too long.")
+    if (email && (email.length > FIELD_LIMITS.email || !EMAIL.test(email))) {
+      problems.push(`"${email.slice(0, 60)}" is not a valid email address.`)
+    }
+    if (phone.length > FIELD_LIMITS.phone) problems.push("Phone is too long.")
+    if (company.length > FIELD_LIMITS.company) problems.push("Company is too long.")
+
+    const coerced = coerceCustomFields(defs, custom)
+    problems.push(...Object.values(coerced.errors))
+
+    if (problems.length === 0 && email) {
+      const firstSeen = emailLines.get(email)
+      if (firstSeen !== undefined) {
+        problems.push(`Duplicate email ${email} (first seen on line ${firstSeen}).`)
+      }
+    }
+
+    if (problems.length > 0) {
+      errors.push({ line, message: problems.join(" ") })
+      return
+    }
+
+    if (email) emailLines.set(email, line)
+    valid.push({
+      line,
+      firstName,
+      lastName,
+      email: email || null,
+      phone: phone || null,
+      company: company || null,
+      customFields: coerced.values,
+    })
+  })
+
+  return { valid, errors }
+}
