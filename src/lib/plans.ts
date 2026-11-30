@@ -11,45 +11,73 @@ export type PlanLimits = {
 export type Plan = {
   id: PlanId
   name: string
+  /** Price of one billing period, in whole units of BILLING_CURRENCY. This is what is charged. */
   priceMonthly: number
   description: string
   limits: PlanLimits
-  /** Name of the env var holding the Razorpay plan id (plan_...) for this plan. */
-  razorpayPlanEnv: string
 }
+
+/** Plans are sold through Razorpay in this currency. */
+export const BILLING_CURRENCY = "INR"
+
+/** A payment buys this many days. Nothing renews automatically. */
+export const BILLING_PERIOD_DAYS = 30
 
 export const PLANS: Record<PlanId, Plan> = {
   starter: {
     id: "starter",
     name: "Starter",
-    priceMonthly: 29,
+    priceMonthly: 2499,
     description: "For small teams getting their pipeline in order.",
     limits: { users: 3, contacts: 1000, storageMb: 500, customDomains: 0 },
-    razorpayPlanEnv: "RAZORPAY_PLAN_STARTER",
   },
   pro: {
     id: "pro",
     name: "Pro",
-    priceMonthly: 79,
+    priceMonthly: 6499,
     description: "For growing sales teams that need their own domain.",
     limits: { users: 10, contacts: 25000, storageMb: 10240, customDomains: 1 },
-    razorpayPlanEnv: "RAZORPAY_PLAN_PRO",
   },
   agency: {
     id: "agency",
     name: "Agency",
-    priceMonthly: 199,
+    priceMonthly: 16499,
     description: "Unlimited seats and contacts for agencies.",
     limits: { users: null, contacts: null, storageMb: 102400, customDomains: 5 },
-    razorpayPlanEnv: "RAZORPAY_PLAN_AGENCY",
   },
 }
 
 export const PLAN_ORDER: PlanId[] = ["starter", "pro", "agency"]
 
-export function getPlan(subscription: TenantSubscription | null | undefined): Plan {
+/** What one period of `plan` costs, in the smallest currency unit (paise), as Razorpay wants it. */
+export function planPrice(plan: PlanId) {
+  return { amount: PLANS[plan].priceMonthly * 100, currency: BILLING_CURRENCY }
+}
+
+/**
+ * Whether a paid period has run out. Only subscriptions that carry an end
+ * date can lapse: a trial, or a plan set by the platform admin, has none.
+ */
+export function isLapsed(
+  subscription: TenantSubscription | null | undefined,
+  now: number = Date.now()
+) {
+  const end = subscription?.currentPeriodEnd ? Date.parse(subscription.currentPeriodEnd) : NaN
+  return Number.isFinite(end) && end <= now
+}
+
+/**
+ * The plan whose limits apply right now. A workspace whose paid period has
+ * ended falls back to Starter limits (nothing is deleted; it just cannot add
+ * more) until it pays again.
+ */
+export function getPlan(
+  subscription: TenantSubscription | null | undefined,
+  now: number = Date.now()
+): Plan {
   const id = subscription?.plan
-  return id && id in PLANS ? PLANS[id] : PLANS.starter
+  if (!id || !(id in PLANS) || isLapsed(subscription, now)) return PLANS.starter
+  return PLANS[id]
 }
 
 export type LimitKey = "users" | "contacts" | "storageMb" | "customDomains"
@@ -81,14 +109,8 @@ export function limitMessage(
     storageMb: "MB of storage",
     customDomains: "custom domains",
   }
-  return `The ${plan.name} plan includes ${limit} ${noun[key]}. Upgrade your plan in Settings → Billing to add more.`
-}
-
-/** Maps a Razorpay plan id back to our plan. */
-export function planFromRazorpayPlan(planId: string | null | undefined): PlanId | null {
-  if (!planId) return null
-  for (const plan of Object.values(PLANS)) {
-    if (process.env[plan.razorpayPlanEnv] === planId) return plan.id
+  if (isLapsed(subscription)) {
+    return `Your paid plan has ended, so ${plan.name} limits apply (${limit} ${noun[key]}). Renew in Settings → Billing to add more.`
   }
-  return null
+  return `The ${plan.name} plan includes ${limit} ${noun[key]}. Upgrade your plan in Settings → Billing to add more.`
 }

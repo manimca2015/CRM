@@ -1,61 +1,44 @@
 import type { TenantSubscription } from "@/db/schema"
+import { isLapsed } from "@/lib/plans"
 
-// Subscription statuses: Razorpay's own, plus "trialing" which we set when a
-// workspace is created and has not subscribed yet.
+// What is stored in `tenants.subscription.status`. "expired" is never stored:
+// it is derived when an active plan's paid period has run out.
 
-export const SUBSCRIPTION_STATUSES = [
-  "trialing",
-  "created",
-  "authenticated",
-  "active",
-  "pending",
-  "halted",
-  "cancelled",
-  "completed",
-  "expired",
-  "paused",
-] as const
+export const SUBSCRIPTION_STATUSES = ["trialing", "active", "cancelled"] as const
 export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number]
 
-const LABELS: Record<SubscriptionStatus, string> = {
+type DisplayStatus = SubscriptionStatus | "expired"
+
+const LABELS: Record<DisplayStatus, string> = {
   trialing: "Trial",
-  created: "Awaiting payment",
-  authenticated: "Authorized",
   active: "Active",
-  pending: "Payment retrying",
-  halted: "Payment failed",
   cancelled: "Cancelled",
-  completed: "Completed",
   expired: "Expired",
-  paused: "Paused",
 }
 
-const DESCRIPTIONS: Partial<Record<SubscriptionStatus, string>> = {
-  trialing: "You are on a trial. Subscribe to keep your plan.",
-  authenticated: "Payment method authorized. The first charge has not been made yet.",
-  pending: "The last charge failed and Razorpay is retrying it.",
-  halted: "Every retry of the last charge failed. Update the payment method with Razorpay or subscribe again.",
-  paused: "The subscription is paused and is not being charged.",
-  cancelled: "The subscription was cancelled.",
-  completed: "The subscription ran its full term. Subscribe again to keep a paid plan.",
-  expired: "The subscription was never authorized and has expired.",
+/** The status to show: a paid period that has ended reads as "expired". */
+export function displayStatus(
+  subscription: TenantSubscription,
+  now: number = Date.now()
+): string | undefined {
+  if (subscription.status === "active" && isLapsed(subscription, now)) return "expired"
+  return subscription.status
 }
 
 export function statusLabel(status: string | undefined) {
-  if (!status) return "No subscription"
-  return LABELS[status as SubscriptionStatus] ?? status
+  if (!status) return "No plan"
+  return LABELS[status as DisplayStatus] ?? status
 }
 
 export function statusDescription(status: string | undefined) {
-  return status ? (DESCRIPTIONS[status as SubscriptionStatus] ?? null) : null
-}
-
-/** Statuses of a subscription that exists at Razorpay and has not ended. */
-const LIVE = new Set(["authenticated", "active", "pending", "halted", "paused"])
-
-/** Whether the tenant has a Razorpay subscription that can be changed or cancelled. */
-export function hasLiveSubscription(subscription: TenantSubscription) {
-  return Boolean(
-    subscription.razorpaySubscriptionId && subscription.status && LIVE.has(subscription.status)
-  )
+  switch (status) {
+    case "trialing":
+      return "You are on a trial. Pay for a plan to keep its limits."
+    case "expired":
+      return "Your paid period has ended, so Starter limits apply. Your data is safe. Pay again to restore your plan."
+    case "cancelled":
+      return "This plan was cancelled. Pay for a plan to restore it."
+    default:
+      return null
+  }
 }

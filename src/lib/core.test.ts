@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { brandCss, contrastRatio, ensureContrast, normalizeHex, readableTextOn } from "./branding"
 import { createInviteToken, hashInviteToken, verifyInviteToken } from "./invite-token"
 import { assignableRoles, can, canManageMember, recordScope } from "./permissions"
-import { getPlan, withinLimit } from "./plans"
+import { getPlan, isLapsed, planPrice, withinLimit } from "./plans"
 
 describe("permissions", () => {
   it("keeps reps out of admin settings and team-wide data", () => {
@@ -55,6 +55,27 @@ describe("plans", () => {
     expect(withinLimit({ plan: "starter" }, "users", 3)).toBe(false)
     expect(withinLimit({ plan: "starter" }, "contacts", 990, 10)).toBe(true)
     expect(withinLimit({ plan: "starter" }, "contacts", 990, 11)).toBe(false)
+  })
+
+  it("drops to Starter limits once a paid period has ended", () => {
+    const now = Date.parse("2026-12-01T00:00:00Z")
+    const paid = { plan: "pro" as const, status: "active" }
+    expect(getPlan({ ...paid, currentPeriodEnd: "2026-12-02T00:00:00Z" }, now).id).toBe("pro")
+    expect(getPlan({ ...paid, currentPeriodEnd: "2026-11-30T00:00:00Z" }, now).id).toBe("starter")
+    // Exactly at the end counts as ended.
+    expect(getPlan({ ...paid, currentPeriodEnd: "2026-12-01T00:00:00Z" }, now).id).toBe("starter")
+    expect(isLapsed({ ...paid, currentPeriodEnd: "2026-11-30T00:00:00Z" }, now)).toBe(true)
+  })
+
+  it("never lapses a trial or an admin-set plan, which have no end date", () => {
+    expect(getPlan({ plan: "pro", status: "trialing" }).id).toBe("pro")
+    expect(getPlan({ plan: "agency", status: "active" }).id).toBe("agency")
+    expect(isLapsed({ plan: "pro", status: "active", currentPeriodEnd: "garbage" })).toBe(false)
+    expect(isLapsed(undefined)).toBe(false)
+  })
+
+  it("charges the listed price in paise", () => {
+    expect(planPrice("pro")).toEqual({ amount: 649900, currency: "INR" })
   })
 
   it("has no custom domains on starter and unlimited seats on agency", () => {

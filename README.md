@@ -33,7 +33,6 @@ The seed prints the demo accounts and their password (set `SEED_PASSWORD` to cho
 | `npm run db:seed [-- --reset]` | Create (or recreate) the demo workspace |
 | `npm run db:verify-rls` | Prove tenant + rep isolation against the real database |
 | `npm run test:e2e` | Browser smoke test of the real UI (needs `SEED_PASSWORD` and a running server; uses installed Edge/Chrome) |
-| `npm run razorpay:setup [-- --dry-run]` | Create the three subscription plans in Razorpay and print their ids for `.env` |
 
 ## How tenants are resolved
 
@@ -102,8 +101,12 @@ rather than failing.
 - **Google sign-in:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
 - **Email (Resend):** `RESEND_API_KEY`, `EMAIL_FROM`. Without it, invite and magic-link
   emails are printed to the server console.
-- **Razorpay:** `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, one
-  `RAZORPAY_PLAN_*` per plan. Webhook endpoint: `https://<root>/api/razorpay/webhook`.
+- **Razorpay:** `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Billing is prepaid: a workspace pays
+  for 30 days of a plan with a one-time Razorpay order (Orders API; the Subscriptions
+  product is not needed). Nothing auto-renews; when the period ends the workspace drops to
+  Starter limits until it pays again. Prices and currency live in `src/lib/plans.ts`.
+  Optional `RAZORPAY_WEBHOOK_SECRET` + webhook `https://<root>/api/razorpay/webhook` (event
+  `order.paid`) so a payment still counts if the tab is closed before it is confirmed.
 - **Vercel Domains API:** `VERCEL_API_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`, so a
   tenant saving a custom domain attaches it to the project.
 - **Public assets bucket:** `AWS_S3_PUBLIC_BUCKET_NAME`, `NEXT_PUBLIC_ASSET_BASE_URL` for

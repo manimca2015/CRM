@@ -77,7 +77,7 @@
 - [ ] Pipeline stage editor (add, rename, color, probability, kind, reorder, delete only when empty); custom field definitions; rep visibility setting.
 - [ ] Team: invite by email (signed token, hashed at rest, 7-day expiry, seat limit), resend/revoke, change role, remove member; never leave a workspace without an owner.
 - [ ] Custom domain: save → Vercel Domains API add + verify (DNS instructions when the API is not configured); plan-gated.
-- [ ] Billing: plans, Razorpay Subscriptions (Checkout, cancel, webhook) → `tenants.subscription`.
+- [ ] Billing: plans, Razorpay Orders: prepaid 30-day plan periods (Checkout, verify, webhook) → `tenants.subscription`.
 - [ ] Platform admin at `<root>/admin` for `SUPER_ADMIN_EMAILS`: tenants, plan/status, member counts.
 
 ## Verification

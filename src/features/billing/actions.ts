@@ -5,7 +5,7 @@ import { mutateTenant, refreshTenant } from "@/features/settings/tenant-row"
 import { ActionError, runTenantAction } from "@/lib/action"
 import { normalizeHex } from "@/lib/branding"
 import type { TenantContext } from "@/lib/context"
-import { PLANS, PLAN_ORDER, planFromRazorpayPlan } from "@/lib/plans"
+import { BILLING_PERIOD_DAYS, PLANS, PLAN_ORDER, planPrice } from "@/lib/plans"
 import {
   getRazorpay,
   razorpayConfigured,
@@ -14,35 +14,22 @@ import {
   razorpayKeySecret,
 } from "@/lib/razorpay"
 import {
-  applySubscriptionChange,
-  changeFromSubscription,
-  paymentSignaturePayload,
-  tenantIdFromNotes,
+  applyPaidOrder,
+  orderSignaturePayload,
+  readPaidOrder,
   verifyHmacSignature,
-  type SubscriptionEntity,
-} from "./razorpay-events"
-import { hasLiveSubscription } from "./status"
+  type OrderEntity,
+} from "./payments"
 
-// Billing actions (billing.manage). tenants.subscription is only ever written
-// from a subscription fetched from (or returned by) the Razorpay API on the
-// server, through the same pure mapping the webhook uses. Nothing the browser
-// sends is trusted beyond identifying which subscription to fetch.
+// Billing actions (billing.manage). A workspace pays for 30 days of a plan
+// with a one-time Razorpay order. `tenants.subscription` is only ever written
+// from an order fetched from the Razorpay API on the server, checked to be
+// paid, for this tenant, and for exactly the plan's price. Nothing the browser
+// sends is trusted beyond identifying which order to fetch.
 
 const NOT_CONFIGURED = "Billing is not set up for this platform yet."
 
-/**
- * Billing cycles a new subscription runs for. Razorpay requires a finite
- * count; 60 is five years of monthly billing.
- */
-const SUBSCRIPTION_CYCLES = 60
-
 const planSchema = z.object({ plan: z.enum(PLAN_ORDER) })
-
-function razorpayPlanId(plan: (typeof PLAN_ORDER)[number]) {
-  const id = process.env[PLANS[plan].razorpayPlanEnv]
-  if (!id) throw new ActionError(`The ${PLANS[plan].name} plan is not set up for purchase yet.`)
-  return id
-}
 
 /** Logs a Razorpay failure (never the keys) and turns it into a user-facing error. */
 function razorpayFailure(scope: string, error: unknown, fallback: string): never {
@@ -52,32 +39,12 @@ function razorpayFailure(scope: string, error: unknown, fallback: string): never
   throw new ActionError(description ? `${fallback} Razorpay said: ${description}` : fallback)
 }
 
-/**
- * Stores what Razorpay says about `subscription` on this tenant. Refuses a
- * subscription that was not created for this tenant, or that is not the one
- * the tenant currently has.
- */
-async function syncSubscription(ctx: TenantContext, subscription: SubscriptionEntity) {
-  if (tenantIdFromNotes(subscription.notes) !== ctx.tenant.id) {
-    throw new ActionError("That subscription does not belong to this workspace.")
-  }
-  const change = changeFromSubscription(subscription, planFromRazorpayPlan)
-
-  const { after, result: applied } = await mutateTenant(ctx, (row) => {
-    const next = applySubscriptionChange(row.subscription, change)
-    // Same reference = ignored by the mapping (a different subscription).
-    return next === row.subscription
-      ? { patch: null, result: false }
-      : { patch: { subscription: next }, result: true }
-  })
-  if (applied) refreshTenant(after)
-  return { applied, status: subscription.status, subscription: after.subscription }
-}
-
 export type CheckoutDetails = {
-  subscriptionId: string
+  orderId: string
   /** Public key id for Razorpay Checkout. The key secret never leaves the server. */
   keyId: string
+  amount: number
+  currency: string
   name: string
   description: string
   prefill: { name: string; email: string }
@@ -85,183 +52,150 @@ export type CheckoutDetails = {
   color: string | null
 }
 
-/** Creates the Razorpay subscription that Checkout will then authorize. */
-export async function startSubscriptionAction(raw: unknown) {
+/** Creates the Razorpay order that Checkout will then collect payment for. */
+export async function startPlanPaymentAction(raw: unknown) {
   return runTenantAction(
     { schema: planSchema, raw, permission: "billing.manage" },
     async ({ plan }, ctx): Promise<CheckoutDetails> => {
       if (!razorpayConfigured()) throw new ActionError(NOT_CONFIGURED)
-      const planId = razorpayPlanId(plan)
+      const { amount, currency } = planPrice(plan)
 
-      // Read fresh: ctx.tenant is cached.
-      const { before: tenant } = await mutateTenant(ctx, () => ({ patch: null }))
-      if (hasLiveSubscription(tenant.subscription)) {
-        throw new ActionError(
-          "This workspace already has a subscription. Change its plan instead of starting a second one."
-        )
-      }
-
-      let subscription
+      let order
       try {
-        subscription = await getRazorpay().subscriptions.create({
-          plan_id: planId,
-          total_count: SUBSCRIPTION_CYCLES,
-          customer_notify: 1,
-          notes: { tenantId: tenant.id },
+        order = await getRazorpay().orders.create({
+          amount,
+          currency,
+          // Razorpay caps receipts at 40 characters.
+          receipt: `${plan}-${ctx.tenant.id.slice(0, 8)}-${Date.now().toString(36)}`,
+          notes: { tenantId: ctx.tenant.id, plan },
         })
       } catch (error) {
-        razorpayFailure("create subscription", error, "The subscription could not be started.")
+        razorpayFailure("create order", error, "The payment could not be started.")
       }
 
+      // Remember the order, so a payment whose confirmation never reached this
+      // page (closed tab, lost connection) can still be found and applied.
+      await mutateTenant(ctx, (row) => ({
+        patch: { subscription: { ...row.subscription, pendingOrderId: order.id } },
+      }))
+
       return {
-        subscriptionId: subscription.id,
+        orderId: order.id,
         keyId: razorpayKeyId(),
-        name: tenant.name,
-        description: `${PLANS[plan].name} plan`,
+        amount,
+        currency,
+        name: ctx.tenant.name,
+        description: `${PLANS[plan].name} plan, ${BILLING_PERIOD_DAYS} days`,
         prefill: { name: ctx.user.name, email: ctx.user.email },
-        color: normalizeHex(tenant.branding.primaryColor),
+        color: normalizeHex(ctx.tenant.branding.primaryColor),
       }
     }
   )
 }
 
+/**
+ * Fetches `orderId` from Razorpay and, if it is a paid plan order of this
+ * workspace, applies it. Safe to call any number of times for one order.
+ */
+async function applyOrder(ctx: TenantContext, orderId: string, paymentId: string | null) {
+  let order: OrderEntity
+  try {
+    order = await getRazorpay().orders.fetch(orderId)
+  } catch (error) {
+    razorpayFailure(
+      "fetch order",
+      error,
+      "The payment could not be confirmed yet. Do not pay again; use Check payment in a minute."
+    )
+  }
+
+  const read = readPaidOrder(order, planPrice)
+  if (!read.ok) {
+    if (read.problem === "not-paid") return { paid: false as const }
+    // Never reveal whether some other order exists.
+    throw new ActionError("That payment does not belong to this workspace.")
+  }
+  if (read.paid.tenantId !== ctx.tenant.id) {
+    throw new ActionError("That payment does not belong to this workspace.")
+  }
+
+  const { after, result: changed } = await mutateTenant(ctx, (row) => {
+    const next = applyPaidOrder(row.subscription, read.paid, paymentId, new Date())
+    // Same reference = this order was already applied.
+    if (next === row.subscription) {
+      // Still clear a stale pending marker for it.
+      if (row.subscription.pendingOrderId !== orderId) return { patch: null, result: false }
+      const rest = { ...row.subscription }
+      delete rest.pendingOrderId
+      return { patch: { subscription: rest }, result: false }
+    }
+    return { patch: { subscription: next }, result: true }
+  })
+  if (changed) refreshTenant(after)
+  return {
+    paid: true as const,
+    plan: read.paid.plan,
+    periodEnd: after.subscription.currentPeriodEnd ?? null,
+  }
+}
+
 const verifySchema = z.object({
+  razorpay_order_id: z.string().min(1).max(100),
   razorpay_payment_id: z.string().min(1).max(100),
-  razorpay_subscription_id: z.string().min(1).max(100),
   razorpay_signature: z.string().min(1).max(200),
 })
 
 /**
  * Called by the browser after Checkout succeeds. Proves the callback came
- * from Razorpay (signature), then activates the plan from the subscription as
- * the Razorpay API reports it. Does not depend on the webhook.
+ * from Razorpay (signature), then activates the plan from the order as the
+ * Razorpay API reports it. Does not depend on the webhook.
  */
-export async function verifySubscriptionPaymentAction(raw: unknown) {
+export async function verifyPlanPaymentAction(raw: unknown) {
   return runTenantAction(
     { schema: verifySchema, raw, permission: "billing.manage" },
     async (input, ctx) => {
       if (!razorpayConfigured()) throw new ActionError(NOT_CONFIGURED)
 
       const valid = verifyHmacSignature(
-        paymentSignaturePayload(input.razorpay_payment_id, input.razorpay_subscription_id),
+        orderSignaturePayload(input.razorpay_order_id, input.razorpay_payment_id),
         input.razorpay_signature,
         razorpayKeySecret()
       )
       if (!valid) {
         throw new ActionError(
-          "The payment could not be verified. Do not pay again; use Refresh status, or contact support if this persists."
+          "The payment could not be verified. Do not pay again; use Check payment, or contact support if this persists."
         )
       }
 
-      let subscription
-      try {
-        subscription = await getRazorpay().subscriptions.fetch(input.razorpay_subscription_id)
-      } catch (error) {
-        razorpayFailure(
-          "fetch subscription",
-          error,
-          "Your payment went through, but the subscription could not be confirmed yet. Do not pay again; contact support if your plan has not changed in a few minutes."
-        )
-      }
-
-      const { applied, status } = await syncSubscription(ctx, subscription)
-      if (!applied) {
+      const result = await applyOrder(ctx, input.razorpay_order_id, input.razorpay_payment_id)
+      if (!result.paid) {
         throw new ActionError(
-          "This workspace already has a different subscription. Contact support to sort out the extra payment."
+          "Razorpay has not marked this payment as complete yet. Do not pay again; use Check payment in a minute."
         )
       }
-      return { status }
+      return { plan: result.plan, periodEnd: result.periodEnd }
     }
   )
 }
 
 /**
- * Re-reads the workspace's subscription from Razorpay. This is how renewals
- * and cancellations are picked up when no webhook is configured.
+ * Re-checks the last payment this workspace started. This is how a payment is
+ * picked up when its confirmation never reached the page and no webhook is
+ * configured.
  */
-export async function refreshSubscriptionAction() {
+export async function checkPendingPaymentAction() {
   return runTenantAction(
     { schema: z.undefined(), raw: undefined, permission: "billing.manage" },
     async (_input, ctx) => {
       if (!razorpayConfigured()) throw new ActionError(NOT_CONFIGURED)
       const { before: tenant } = await mutateTenant(ctx, () => ({ patch: null }))
-      const subscriptionId = tenant.subscription.razorpaySubscriptionId
-      if (!subscriptionId) throw new ActionError("There is no subscription to refresh.")
+      const orderId = tenant.subscription.pendingOrderId
+      if (!orderId) throw new ActionError("There is no payment waiting to be checked.")
 
-      let subscription
-      try {
-        subscription = await getRazorpay().subscriptions.fetch(subscriptionId)
-      } catch (error) {
-        razorpayFailure("refresh subscription", error, "The subscription could not be refreshed.")
-      }
-      const { status } = await syncSubscription(ctx, subscription)
-      return { status }
-    }
-  )
-}
-
-/** Switches the existing subscription to another plan, effective immediately. */
-export async function changePlanAction(raw: unknown) {
-  return runTenantAction(
-    { schema: planSchema, raw, permission: "billing.manage" },
-    async ({ plan }, ctx) => {
-      if (!razorpayConfigured()) throw new ActionError(NOT_CONFIGURED)
-      const planId = razorpayPlanId(plan)
-
-      const { before: tenant } = await mutateTenant(ctx, () => ({ patch: null }))
-      const subscriptionId = tenant.subscription.razorpaySubscriptionId
-      if (!subscriptionId || !hasLiveSubscription(tenant.subscription)) {
-        throw new ActionError("There is no active subscription to change. Subscribe to a plan first.")
-      }
-
-      let updated
-      try {
-        updated = await getRazorpay().subscriptions.update(subscriptionId, {
-          plan_id: planId,
-          schedule_change_at: "now",
-        })
-      } catch (error) {
-        razorpayFailure(
-          "change plan",
-          error,
-          "The plan could not be changed. Some payment methods (such as UPI) do not allow plan changes; cancel the subscription and subscribe again instead."
-        )
-      }
-      const { subscription } = await syncSubscription(ctx, updated)
-      // False if Razorpay accepted the request but has not switched the plan yet.
-      return { changed: subscription.plan === plan }
-    }
-  )
-}
-
-/**
- * Cancels the subscription. A subscription in its paid cycle runs until the
- * cycle ends; one that has not been charged yet is cancelled right away.
- */
-export async function cancelSubscriptionAction() {
-  return runTenantAction(
-    { schema: z.undefined(), raw: undefined, permission: "billing.manage" },
-    async (_input, ctx) => {
-      if (!razorpayConfigured()) throw new ActionError(NOT_CONFIGURED)
-
-      const { before: tenant } = await mutateTenant(ctx, () => ({ patch: null }))
-      const { razorpaySubscriptionId: subscriptionId, status } = tenant.subscription
-      if (!subscriptionId || !hasLiveSubscription(tenant.subscription)) {
-        throw new ActionError("There is no active subscription to cancel.")
-      }
-
-      const atCycleEnd = status === "active"
-      let cancelled
-      try {
-        cancelled = await getRazorpay().subscriptions.cancel(subscriptionId, atCycleEnd)
-      } catch (error) {
-        razorpayFailure("cancel subscription", error, "The subscription could not be cancelled.")
-      }
-      // Immediate: this moves the workspace to Starter now. At cycle end: the
-      // subscription stays active until then, and the webhook (or Refresh
-      // status) records the cancellation when it happens.
-      await syncSubscription(ctx, cancelled)
-      return { atCycleEnd }
+      const result = await applyOrder(ctx, orderId, null)
+      return result.paid
+        ? { paid: true as const, plan: result.plan, periodEnd: result.periodEnd }
+        : { paid: false as const }
     }
   )
 }

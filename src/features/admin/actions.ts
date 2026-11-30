@@ -46,7 +46,9 @@ export async function updateTenantPlanAction(raw: unknown): Promise<ActionResult
       if (!tenant) return null
       await tx
         .update(tenants)
-        .set({ subscription: { ...tenant.subscription, plan, status }, updatedAt: new Date() })
+        // Replaces any paid period on record: a plan set by an admin has no end
+        // date, so it does not lapse.
+        .set({ subscription: { plan, status }, updatedAt: new Date() })
         .where(eq(tenants.id, tenantId))
       return tenantSites(tenant)
     })

@@ -3,17 +3,11 @@ import "server-only"
 import Razorpay from "razorpay"
 
 // Razorpay is optional: without the key pair the billing page shows the plans
-// with a notice instead of subscribe buttons.
+// with a notice instead of pay buttons. Only the Orders API is used (one-time
+// payments), which every Razorpay account has; Subscriptions is not required.
 
 export const razorpayConfigured = () =>
   Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)
-
-/**
- * The webhook secret is set up separately from the API keys. Without it,
- * subscriptions still work (Checkout + manual refresh) but renewals and
- * cancellations made at Razorpay do not sync on their own.
- */
-export const razorpayWebhookConfigured = () => Boolean(process.env.RAZORPAY_WEBHOOK_SECRET)
 
 let client: Razorpay | null = null
 

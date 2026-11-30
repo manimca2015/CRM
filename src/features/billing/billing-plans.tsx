@@ -6,46 +6,44 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { PlanId } from "@/db/schema"
-import { ConfirmDialog } from "@/features/settings/confirm-dialog"
 import { Notice, SettingsSection } from "@/features/settings/ui"
 import { useAction } from "@/features/settings/use-action"
+import { formatDate } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { statusLabel } from "./status"
 import {
-  cancelSubscriptionAction,
-  changePlanAction,
-  refreshSubscriptionAction,
-  startSubscriptionAction,
-  verifySubscriptionPaymentAction,
+  checkPendingPaymentAction,
+  startPlanPaymentAction,
+  verifyPlanPaymentAction,
   type CheckoutDetails,
 } from "./actions"
 
 export type PlanCard = {
   id: PlanId
   name: string
-  priceMonthly: number
+  /** Already formatted, e.g. "₹6,499". */
+  price: string
   description: string
   features: string[]
-  /** A Razorpay plan id is configured for this plan. */
-  purchasable: boolean
 }
 
 type CheckoutResponse = {
+  razorpay_order_id: string
   razorpay_payment_id: string
-  razorpay_subscription_id: string
   razorpay_signature: string
 }
 
 type RazorpayCheckout = new (options: {
   key: string
-  subscription_id: string
+  order_id: string
+  amount: number
+  currency: string
   name: string
   description: string
   prefill: { name: string; email: string }
   theme?: { color: string }
   handler: (response: CheckoutResponse) => void
   modal: { ondismiss: () => void }
-}) => { open: () => void; on: (event: string, handler: () => void) => void }
+}) => { open: () => void }
 
 const CHECKOUT_SRC = "https://checkout.razorpay.com/v1/checkout.js"
 
@@ -66,37 +64,33 @@ function loadCheckout(): Promise<RazorpayCheckout | null> {
   })
 }
 
+const activeUntil = (planName: string, periodEnd: string | null) =>
+  periodEnd ? `${planName} is active until ${formatDate(periodEnd)}.` : `${planName} is active.`
+
 export function BillingPlans({
   plans,
   currentPlan,
+  paidPlan,
+  periodDays,
   configured,
-  webhookConfigured,
-  refreshable,
-  subscribed,
-  cancellable,
-  periodEnd,
+  hasPendingPayment,
 }: {
   plans: PlanCard[]
+  /** The plan whose limits apply now. */
   currentPlan: PlanId
+  /** The plan with an unexpired paid period, if any: paying for it again extends it. */
+  paidPlan: PlanId | null
+  periodDays: number
   /** Razorpay keys are set on the server. */
   configured: boolean
-  /** The Razorpay webhook secret is set, so changes at Razorpay sync on their own. */
-  webhookConfigured: boolean
-  /** A subscription id is stored, so its status can be re-read from Razorpay. */
-  refreshable: boolean
-  /** The workspace has a Razorpay subscription that has not ended. */
-  subscribed: boolean
-  cancellable: boolean
-  /** End of the current paid period, already formatted. */
-  periodEnd: string | null
+  /** A payment was started and has not been confirmed yet. */
+  hasPendingPayment: boolean
 }) {
   const [checkingOut, setCheckingOut] = useState<PlanId | null>(null)
-  const [changing, setChanging] = useState<PlanCard | null>(null)
-  const [cancelling, setCancelling] = useState(false)
   const { run, pendingKey } = useAction()
   const busy = pendingKey !== null || checkingOut !== null
 
-  async function openCheckout(details: CheckoutDetails, plan: PlanId) {
+  async function openCheckout(details: CheckoutDetails, plan: PlanCard) {
     const Razorpay = await loadCheckout()
     if (!Razorpay) {
       setCheckingOut(null)
@@ -105,20 +99,22 @@ export function BillingPlans({
     }
     const checkout = new Razorpay({
       key: details.keyId,
-      subscription_id: details.subscriptionId,
+      order_id: details.orderId,
+      amount: details.amount,
+      currency: details.currency,
       name: details.name,
       description: details.description,
       prefill: details.prefill,
       ...(details.color ? { theme: { color: details.color } } : {}),
       handler: (response) => {
         run(
-          () => verifySubscriptionPaymentAction(response),
+          () => verifyPlanPaymentAction(response),
           {
-            success: ({ status }) => `Payment confirmed. Your subscription is ${statusLabel(status).toLowerCase()}.`,
+            success: ({ periodEnd }) => `Payment confirmed. ${activeUntil(plan.name, periodEnd)}`,
             transportError:
-              "Your payment went through, but we could not confirm it from this page. Do not pay again; reload and use Refresh status.",
+              "Your payment went through, but we could not confirm it from this page. Do not pay again; reload and use Check payment.",
           },
-          `verify:${plan}`
+          `verify:${plan.id}`
         )
         setCheckingOut(null)
       },
@@ -127,15 +123,15 @@ export function BillingPlans({
     checkout.open()
   }
 
-  function subscribe(plan: PlanCard) {
+  function pay(plan: PlanCard) {
     setCheckingOut(plan.id)
     run(
       async () => {
-        const result = await startSubscriptionAction({ plan: plan.id })
+        const result = await startPlanPaymentAction({ plan: plan.id })
         if (!result.ok) setCheckingOut(null)
         return result
       },
-      { onSuccess: (details) => void openCheckout(details, plan.id) },
+      { onSuccess: (details) => void openCheckout(details, plan) },
       `start:${plan.id}`
     )
   }
@@ -143,18 +139,19 @@ export function BillingPlans({
   return (
     <SettingsSection
       title="Plans"
-      description="Prices are indicative monthly amounts in USD. The exact amount, currency and taxes are the ones shown by Razorpay at checkout."
+      description={`Each payment covers ${periodDays} days. Nothing renews or is charged automatically: pay again before the period ends to keep your plan.`}
     >
       {!configured && (
         <Notice title="Online billing is not set up" className="mb-4">
-          Razorpay is not configured on this platform, so plans cannot be purchased or changed
-          here yet. Contact the platform operator to change your plan.
+          Razorpay is not configured on this platform, so plans cannot be purchased here yet.
+          Contact the platform operator to change your plan.
         </Notice>
       )}
 
       <div className="grid gap-4 md:grid-cols-3">
         {plans.map((plan) => {
           const current = plan.id === currentPlan
+          const renewing = plan.id === paidPlan
           const working = pendingKey?.endsWith(`:${plan.id}`) || checkingOut === plan.id
           return (
             <div
@@ -170,8 +167,8 @@ export function BillingPlans({
               </div>
               <p className="mt-1 text-sm text-muted-foreground">{plan.description}</p>
               <p className="mt-4 text-3xl font-semibold tabular-nums">
-                ${plan.priceMonthly}
-                <span className="text-sm font-normal text-muted-foreground"> / month</span>
+                {plan.price}
+                <span className="text-sm font-normal text-muted-foreground"> / {periodDays} days</span>
               </p>
               <ul className="mt-4 flex-1 space-y-2 text-sm">
                 {plan.features.map((feature) => (
@@ -184,22 +181,20 @@ export function BillingPlans({
 
               {configured && (
                 <div className="mt-5">
-                  {current && subscribed ? (
-                    <p className="text-sm text-muted-foreground">You are subscribed to this plan.</p>
-                  ) : !plan.purchasable ? (
-                    <Button variant="outline" className="h-11 w-full md:h-9" disabled>
-                      Plan not set up
-                    </Button>
-                  ) : (
-                    <Button
-                      variant={current ? "outline" : "default"}
-                      className="h-11 w-full md:h-9"
-                      disabled={busy}
-                      onClick={() => (subscribed ? setChanging(plan) : subscribe(plan))}
-                    >
-                      {working && <Loader2 className="animate-spin" />}
-                      {subscribed ? `Switch to ${plan.name}` : `Subscribe to ${plan.name}`}
-                    </Button>
+                  <Button
+                    variant={renewing ? "outline" : "default"}
+                    className="h-11 w-full md:h-9"
+                    disabled={busy}
+                    onClick={() => pay(plan)}
+                  >
+                    {working && <Loader2 className="animate-spin" />}
+                    {renewing ? `Add ${periodDays} days` : `Pay ${plan.price}`}
+                  </Button>
+                  {paidPlan && !renewing && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Starts a new {periodDays}-day period today. Days left on your current plan
+                      are not carried over.
+                    </p>
                   )}
                 </div>
               )}
@@ -208,100 +203,37 @@ export function BillingPlans({
         })}
       </div>
 
-      {configured && !webhookConfigured && (
-        <Notice title="Automatic sync is not set up" className="mt-4">
-          The Razorpay webhook is not configured on this platform yet. Subscribing works, but
-          renewals, failed payments and cancellations made at Razorpay do not show here on their
-          own: use Refresh status to update this page.
-        </Notice>
-      )}
-
-      {configured && refreshable && (
-        <div className="mt-4">
+      {configured && hasPendingPayment && (
+        <div className="mt-4 flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-muted-foreground">
+            A payment was started but not confirmed here. If you paid and your plan has not
+            changed, check it. If you did not pay, you can ignore this.
+          </p>
           <Button
             variant="outline"
-            className="h-11 w-full sm:w-auto md:h-9"
+            className="h-11 shrink-0 md:h-9"
             disabled={busy}
             onClick={() =>
               run(
-                () => refreshSubscriptionAction(),
-                { success: ({ status }) => `Status refreshed: ${statusLabel(status)}.` },
-                "refresh"
+                () => checkPendingPaymentAction(),
+                {
+                  success: (result) =>
+                    result.paid
+                      ? `Payment found. ${activeUntil(plans.find((p) => p.id === result.plan)?.name ?? "Your plan", result.periodEnd)}`
+                      : null,
+                  onSuccess: (result) => {
+                    if (!result.paid) toast.info("Razorpay has no completed payment for it yet.")
+                  },
+                },
+                "check"
               )
             }
           >
-            {pendingKey === "refresh" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            Refresh status
+            {pendingKey === "check" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            Check payment
           </Button>
         </div>
       )}
-
-      {configured && cancellable && (
-        <div className="mt-6 flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-muted-foreground">
-            Cancelling stops future charges. There is no separate billing portal: to change your
-            payment method, cancel and subscribe again.
-          </p>
-          <Button
-            variant="ghost"
-            className="h-11 shrink-0 text-destructive hover:text-destructive md:h-9"
-            disabled={busy}
-            onClick={() => setCancelling(true)}
-          >
-            Cancel subscription
-          </Button>
-        </div>
-      )}
-
-      <ConfirmDialog
-        open={changing !== null}
-        onOpenChange={(open) => !open && setChanging(null)}
-        destructive={false}
-        title={`Switch to ${changing?.name ?? ""}?`}
-        description="The plan changes right away on your existing subscription, and Razorpay charges or credits the difference according to the plan's terms. Limits for members, contacts and storage change with it. If you are over the new plan's limits you keep your data, but cannot add more."
-        confirmLabel="Switch plan"
-        pending={pendingKey?.startsWith("change:")}
-        onConfirm={() =>
-          changing &&
-          run(
-            () => changePlanAction({ plan: changing.id }),
-            {
-              success: ({ changed }) =>
-                changed
-                  ? `You are now on ${changing.name}.`
-                  : `Razorpay accepted the change to ${changing.name}. Use Refresh status if it does not show here shortly.`,
-              onSuccess: () => setChanging(null),
-            },
-            `change:${changing.id}`
-          )
-        }
-      />
-
-      <ConfirmDialog
-        open={cancelling}
-        onOpenChange={setCancelling}
-        title="Cancel the subscription?"
-        description={
-          periodEnd
-            ? `You keep your current plan until ${periodEnd} and are not charged again. After that the workspace moves to the Starter plan: your data stays, but you cannot add members, contacts or files beyond Starter limits, and a custom domain can no longer be changed.`
-            : "The subscription ends now and you are not charged again. The workspace moves to the Starter plan: your data stays, but you cannot add members, contacts or files beyond Starter limits."
-        }
-        confirmLabel="Cancel subscription"
-        pending={pendingKey === "cancel"}
-        onConfirm={() =>
-          run(
-            () => cancelSubscriptionAction(),
-            {
-              success: ({ atCycleEnd }) =>
-                atCycleEnd
-                  ? "Subscription cancelled. Your plan stays active until the end of the paid period."
-                  : "Subscription cancelled. The workspace is now on the Starter plan.",
-              onSuccess: () => setCancelling(false),
-            },
-            "cancel"
-          )
-        }
-      />
     </SettingsSection>
   )
 }

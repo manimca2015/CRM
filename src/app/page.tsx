@@ -3,7 +3,8 @@ import Link from "next/link"
 import { BrandLogo } from "@/components/shell/brand-logo"
 import { ThemeToggle } from "@/components/shell/theme-toggle"
 import { Button } from "@/components/ui/button"
-import { PLANS, PLAN_ORDER } from "@/lib/plans"
+import { formatCurrency } from "@/lib/format"
+import { BILLING_CURRENCY, BILLING_PERIOD_DAYS, PLANS, PLAN_ORDER } from "@/lib/plans"
 
 // Platform (root domain) landing page. Tenant hosts never reach this file:
 // the proxy rewrites them into /sites/[site].
@@ -83,8 +84,11 @@ export default function PlatformHome() {
                   <h3 className="font-medium">{plan.name}</h3>
                   <p className="mt-1 text-sm text-muted-foreground">{plan.description}</p>
                   <p className="mt-4 text-3xl font-semibold tabular-nums">
-                    ${plan.priceMonthly}
-                    <span className="text-sm font-normal text-muted-foreground"> / month</span>
+                    {formatCurrency(plan.priceMonthly, BILLING_CURRENCY)}
+                    <span className="text-sm font-normal text-muted-foreground">
+                      {" "}
+                      / {BILLING_PERIOD_DAYS} days
+                    </span>
                   </p>
                   <ul className="mt-4 space-y-1.5 text-sm text-muted-foreground">
                     <li>{limits.users === null ? "Unlimited" : limits.users} team members</li>

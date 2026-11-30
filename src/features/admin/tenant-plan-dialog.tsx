@@ -50,7 +50,7 @@ export function TenantPlanDialog({
   tenantName: string
   plan: PlanId
   status: string | undefined
-  /** The workspace has a Razorpay subscription, whose webhooks also write these fields. */
+  /** The workspace has a paid period on record; saving here replaces it. */
   hasSubscription: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -96,9 +96,9 @@ export function TenantPlanDialog({
             <DialogTitle>Change plan for {tenantName}</DialogTitle>
             <DialogDescription>
               Takes effect immediately and changes the workspace&apos;s limits. This does not
-              charge, refund or cancel anything in Razorpay.
+              charge or refund anything in Razorpay. A plan set here has no end date.
               {hasSubscription &&
-                " This workspace has a Razorpay subscription: its next billing event will overwrite what you set here."}
+                " This workspace has a paid period on record: saving replaces it, and its next payment will overwrite what you set here."}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={onSubmit} className="space-y-4">

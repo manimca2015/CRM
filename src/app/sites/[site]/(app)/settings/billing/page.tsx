@@ -3,12 +3,20 @@ import { Suspense } from "react"
 import { Badge } from "@/components/ui/badge"
 import { BillingPlans, type PlanCard } from "@/features/billing/billing-plans"
 import { getBillingOverview } from "@/features/billing/queries"
-import { hasLiveSubscription, statusDescription, statusLabel } from "@/features/billing/status"
+import { displayStatus, statusDescription, statusLabel } from "@/features/billing/status"
 import { SettingsSection, SettingsSkeleton } from "@/features/settings/ui"
 import { requirePermission } from "@/lib/context"
-import { formatBytes, formatDate, formatNumber } from "@/lib/format"
-import { PLANS, PLAN_ORDER, getPlan, type Plan } from "@/lib/plans"
-import { razorpayConfigured, razorpayWebhookConfigured } from "@/lib/razorpay"
+import { formatBytes, formatCurrency, formatDate, formatNumber } from "@/lib/format"
+import {
+  BILLING_CURRENCY,
+  BILLING_PERIOD_DAYS,
+  PLANS,
+  PLAN_ORDER,
+  getPlan,
+  isLapsed,
+  type Plan,
+} from "@/lib/plans"
+import { razorpayConfigured } from "@/lib/razorpay"
 import { cn } from "@/lib/utils"
 
 export const metadata: Metadata = { title: "Billing" }
@@ -81,18 +89,21 @@ function Usage({
 async function Billing() {
   const ctx = await requirePermission("billing.manage")
   const { subscription, usage } = await getBillingOverview(ctx)
-  const plan = getPlan(subscription)
-  const live = hasLiveSubscription(subscription)
-  const periodEnd = live && subscription.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : null
-  const description = statusDescription(subscription.status)
+  // After the request-time reads above, so the clock is allowed here.
+  const now = new Date().getTime()
+  const plan = getPlan(subscription, now)
+  const status = displayStatus(subscription, now)
+  const lapsed = isLapsed(subscription, now)
+  const paidPlan = subscription.status === "active" && subscription.currentPeriodEnd && !lapsed ? plan.id : null
+  const periodEnd = subscription.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : null
+  const description = statusDescription(status)
 
   const cards: PlanCard[] = PLAN_ORDER.map((id) => ({
     id,
     name: PLANS[id].name,
-    priceMonthly: PLANS[id].priceMonthly,
+    price: formatCurrency(PLANS[id].priceMonthly, BILLING_CURRENCY),
     description: PLANS[id].description,
     features: features(PLANS[id]),
-    purchasable: Boolean(process.env[PLANS[id].razorpayPlanEnv]),
   }))
 
   return (
@@ -100,15 +111,16 @@ async function Billing() {
       <SettingsSection title="Current plan">
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-2xl font-semibold tracking-tight">{plan.name}</p>
-          <Badge variant={subscription.status === "active" ? "default" : "outline"}>
-            {statusLabel(subscription.status)}
+          <Badge variant={status === "active" ? "default" : "outline"}>
+            {statusLabel(status)}
           </Badge>
         </div>
         <div className="mt-3 space-y-1 text-sm text-muted-foreground">
           {description && <p>{description}</p>}
           {periodEnd && (
             <p>
-              Current period ends: <span className="text-foreground">{periodEnd}</span>
+              {lapsed ? "Paid period ended:" : "Paid until:"}{" "}
+              <span className="text-foreground">{periodEnd}</span>
             </p>
           )}
         </div>
@@ -133,12 +145,10 @@ async function Billing() {
       <BillingPlans
         plans={cards}
         currentPlan={plan.id}
+        paidPlan={paidPlan}
+        periodDays={BILLING_PERIOD_DAYS}
         configured={razorpayConfigured()}
-        webhookConfigured={razorpayWebhookConfigured()}
-        refreshable={Boolean(subscription.razorpaySubscriptionId)}
-        subscribed={live}
-        cancellable={live}
-        periodEnd={subscription.status === "active" ? periodEnd : null}
+        hasPendingPayment={Boolean(subscription.pendingOrderId)}
       />
     </div>
   )

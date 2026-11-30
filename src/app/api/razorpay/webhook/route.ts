@@ -1,35 +1,38 @@
 import { eq } from "drizzle-orm"
 import { tenants } from "@/db/schema"
 import {
-  applySubscriptionChange,
-  changeFromSubscription,
-  isHandledEvent,
+  HANDLED_EVENTS,
+  applyPaidOrder,
   parseWebhookEvent,
+  readPaidOrder,
   verifyHmacSignature,
-  type SubscriptionEntity,
-} from "@/features/billing/razorpay-events"
+  type OrderEntity,
+} from "@/features/billing/payments"
 import { db } from "@/lib/db"
-import { planFromRazorpayPlan } from "@/lib/plans"
+import { planPrice } from "@/lib/plans"
 import { getRazorpay, razorpayConfigured } from "@/lib/razorpay"
 import { expireTenantCache, tenantSites } from "@/lib/tenant"
 
-// Razorpay → tenants.subscription. There is no user session here, so this runs
-// on the system connection; the signature check is the authentication.
+// Razorpay → tenants.subscription for paid plan orders. There is no user
+// session here, so this runs on the system connection; the signature check is
+// the authentication.
 //
-// Idempotency: nothing is recorded per event. Each delivery re-reads the
-// subscription from Razorpay and writes the state it finds, so a duplicate or
-// out-of-order delivery converges on the same row.
+// This is a safety net: the Checkout callback normally applies the payment.
+// The webhook covers a customer who paid and closed the tab before the page
+// could confirm it. Applying an order is idempotent (keyed on the order id),
+// so the callback, a retry and a duplicate delivery all converge.
 
 const reject = (message: string, status = 400) => new Response(message, { status })
+const ok = () => Response.json({ received: true })
 
 /**
- * The subscription as Razorpay has it now, not as the event remembers it.
+ * The order as Razorpay has it now, not as the event remembers it.
  * Falls back to the event's copy when the API cannot be asked.
  */
-async function latest(fromEvent: SubscriptionEntity): Promise<SubscriptionEntity> {
+async function latest(fromEvent: OrderEntity): Promise<OrderEntity> {
   if (!razorpayConfigured()) return fromEvent
   try {
-    return await getRazorpay().subscriptions.fetch(fromEvent.id)
+    return await getRazorpay().orders.fetch(fromEvent.id)
   } catch {
     return fromEvent
   }
@@ -48,15 +51,18 @@ export async function POST(request: Request) {
 
   const parsed = parseWebhookEvent(body)
   if (!parsed) return reject("Malformed payload.")
-  if (!isHandledEvent(parsed.event) || !parsed.subscription) {
-    return Response.json({ received: true })
-  }
+  if (!(HANDLED_EVENTS as readonly string[]).includes(parsed.event) || !parsed.order) return ok()
 
   try {
-    const change = changeFromSubscription(await latest(parsed.subscription), planFromRazorpayPlan)
-    // Only subscriptions we created carry a tenant id; ignore the rest.
-    if (!change.tenantId) return Response.json({ received: true })
-    const tenantId = change.tenantId
+    const read = readPaidOrder(await latest(parsed.order), planPrice)
+    if (!read.ok) {
+      // Other payments on the same Razorpay account are not our business.
+      if (read.problem === "wrong-amount") {
+        console.error("[razorpay] paid order does not match its plan price", parsed.order.id)
+      }
+      return ok()
+    }
+    const { paid } = read
 
     const sites = await db.transaction(async (tx) => {
       const [tenant] = await tx
@@ -67,13 +73,12 @@ export async function POST(request: Request) {
           subscription: tenants.subscription,
         })
         .from(tenants)
-        .where(eq(tenants.id, tenantId))
+        .where(eq(tenants.id, paid.tenantId))
         .for("update")
       if (!tenant) return null
 
-      // Unchanged reference: the event is for a subscription that is not this
-      // tenant's current one, and must not touch it.
-      const next = applySubscriptionChange(tenant.subscription, change)
+      const next = applyPaidOrder(tenant.subscription, paid, parsed.paymentId, new Date())
+      // Same reference: this order was already applied.
       if (next === tenant.subscription) return null
 
       await tx
@@ -94,5 +99,5 @@ export async function POST(request: Request) {
     return reject("Webhook handling failed.", 500)
   }
 
-  return Response.json({ received: true })
+  return ok()
 }

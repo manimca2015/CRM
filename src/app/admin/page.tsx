@@ -61,7 +61,7 @@ function PlanAction({ tenant }: { tenant: AdminTenant }) {
       tenantName={tenant.name}
       plan={getPlan(tenant.subscription).id}
       status={tenant.subscription.status}
-      hasSubscription={Boolean(tenant.subscription.razorpaySubscriptionId)}
+      hasSubscription={Boolean(tenant.subscription.currentPeriodEnd)}
     />
   )
 }

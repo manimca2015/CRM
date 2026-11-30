@@ -32,9 +32,13 @@ export type PlanId = "starter" | "pro" | "agency"
 export type TenantSubscription = {
   plan?: PlanId
   status?: string
-  razorpayCustomerId?: string
-  razorpaySubscriptionId?: string
+  /** ISO time the paid period ends. Absent for trials and admin-set plans. */
   currentPeriodEnd?: string
+  /** The Razorpay order whose payment bought the current period. */
+  razorpayOrderId?: string
+  razorpayPaymentId?: string
+  /** An order that was created for Checkout and is not confirmed yet. */
+  pendingOrderId?: string
 }
 
 export type CustomFieldDef = {
