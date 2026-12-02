@@ -41,6 +41,14 @@ export default function PlatformHome() {
         <BrandLogo name={appName} />
         <div className="flex items-center gap-1">
           <ThemeToggle />
+          <Button
+            variant="ghost"
+            className="h-11 md:h-9"
+            nativeButton={false}
+            render={<Link href="/login" />}
+          >
+            Sign in
+          </Button>
           <Button className="h-11 md:h-9" nativeButton={false} render={<Link href="/signup" />}>
             Create workspace
           </Button>
