@@ -54,7 +54,38 @@ export function getRootDomain() {
   return normalizeRootDomain(process.env.NEXT_PUBLIC_ROOT_DOMAIN)
 }
 
-/** Hosts where `?tenant=slug` (remembered in a cookie) picks the tenant. */
+export type TenantRouting = "subdomain" | "query"
+
+/**
+ * How a workspace is addressed on the platform's own domain.
+ *
+ *   subdomain  acme.yourcrm.com          needs a wildcard domain + certificate
+ *   query      yourcrm.com/?tenant=acme  works on any single host
+ *
+ * Set NEXT_PUBLIC_TENANT_ROUTING=query when a wildcard is not available (the
+ * DNS host cannot delegate the certificate challenge, for instance). Unset, it
+ * is "query" on *.vercel.app, which cannot have sub-subdomains, and
+ * "subdomain" everywhere else.
+ */
+export function getTenantRouting(rootDomain = getRootDomain()): TenantRouting {
+  const configured = process.env.NEXT_PUBLIC_TENANT_ROUTING?.trim().toLowerCase()
+  if (configured === "query" || configured === "subdomain") return configured
+  const hostname = stripPort(rootDomain)
+  return hostname.endsWith(".vercel.app") || hostname === "127.0.0.1" ? "query" : "subdomain"
+}
+
+/**
+ * Pages that belong to the platform itself. Where a remembered `?tenant=`
+ * would otherwise turn every path into that workspace's, these stay the
+ * platform's, so "Create workspace" and the admin are always reachable.
+ */
+export const PLATFORM_PATHS = ["/signup", "/signin", "/admin"]
+
+export function isPlatformPath(pathname: string) {
+  return PLATFORM_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))
+}
+
+/** Hosts where `?tenant=slug` (remembered in a cookie) always picks the tenant. */
 export function allowsTenantFallback(hostname: string) {
   return (
     hostname === "localhost" ||
@@ -78,13 +109,20 @@ export function resolveSite(input: {
   /** Value of `?tenant=`; leave undefined when the param is absent. */
   queryTenant?: string | null
   cookieTenant?: string | null
+  /** Query routing is on: `?tenant=` is also honored on the root domain itself. */
+  queryRouting?: boolean
 }): SiteResolution {
   const hostname = stripPort(input.host ?? "")
   const root = stripPort(input.rootDomain)
   if (!hostname) return { kind: "platform" }
 
+  const isRoot = hostname === root || hostname === `www.${root}`
   const fallback = (): SiteResolution => {
-    if (!allowsTenantFallback(hostname)) return { kind: "platform" }
+    // On a production domain `?tenant=` is ignored unless the platform was
+    // explicitly set up to address workspaces that way, and then only on the
+    // root domain: never on a workspace's custom domain.
+    const allowed = allowsTenantFallback(hostname) || (input.queryRouting === true && isRoot)
+    if (!allowed) return { kind: "platform" }
     // An explicit `?tenant=` wins over the cookie. That includes an empty or
     // invalid one, which means "back to the platform site".
     const candidate =
@@ -95,7 +133,7 @@ export function resolveSite(input: {
       : { kind: "platform" }
   }
 
-  if (hostname === root || hostname === `www.${root}`) return fallback()
+  if (isRoot) return fallback()
 
   if (hostname.endsWith(`.${root}`)) {
     const sub = hostname.slice(0, -(root.length + 1))
@@ -125,7 +163,8 @@ export function tenantUrl(
     domainVerified?: boolean
   },
   path = "/",
-  rootDomain = getRootDomain()
+  rootDomain = getRootDomain(),
+  routing: TenantRouting = getTenantRouting(rootDomain)
 ) {
   const rootHostname = stripPort(rootDomain)
   const local = rootHostname === "localhost" || rootHostname === "127.0.0.1"
@@ -133,8 +172,7 @@ export function tenantUrl(
   if (tenant.customDomain && tenant.domainVerified) {
     return `https://${tenant.customDomain}${path}`
   }
-  // No wildcard subdomains on *.vercel.app or a bare IP: use the query fallback.
-  if (rootHostname.endsWith(".vercel.app") || rootHostname === "127.0.0.1") {
+  if (routing === "query") {
     const url = new URL(`${protocol}://${rootDomain}${path}`)
     url.searchParams.set("tenant", tenant.slug)
     return url.toString()

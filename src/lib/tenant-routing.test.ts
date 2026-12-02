@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { isValidSlug, normalizeRootDomain, resolveSite, tenantUrl } from "./tenant-routing"
+import {
+  getTenantRouting,
+  isPlatformPath,
+  isValidSlug,
+  normalizeRootDomain,
+  resolveSite,
+  tenantUrl,
+} from "./tenant-routing"
 
 const root = "yourcrm.com"
 
@@ -131,5 +138,72 @@ describe("normalizeRootDomain", () => {
     expect(tenantUrl({ slug: "wezigns" }, "/login", root)).toBe(
       "https://crm-fawn-omega-54.vercel.app/login?tenant=wezigns"
     )
+  })
+})
+
+describe("query routing on a production root domain", () => {
+  const root = "app.wezigns.in"
+
+  it("honors ?tenant= and the remembered cookie on the root domain when enabled", () => {
+    expect(resolveSite({ host: root, rootDomain: root, queryTenant: "wezads", queryRouting: true })).toEqual({
+      kind: "tenant",
+      site: "wezads",
+      via: "fallback",
+    })
+    expect(resolveSite({ host: root, rootDomain: root, cookieTenant: "wezads", queryRouting: true })).toEqual({
+      kind: "tenant",
+      site: "wezads",
+      via: "fallback",
+    })
+  })
+
+  it("stays the platform site with no tenant, or an explicit empty one", () => {
+    expect(resolveSite({ host: root, rootDomain: root, queryRouting: true })).toEqual({ kind: "platform" })
+    expect(
+      resolveSite({ host: root, rootDomain: root, queryTenant: "", cookieTenant: "wezads", queryRouting: true })
+    ).toEqual({ kind: "platform" })
+  })
+
+  it("still ignores ?tenant= on the root domain when not enabled", () => {
+    expect(resolveSite({ host: root, rootDomain: root, queryTenant: "wezads" })).toEqual({ kind: "platform" })
+    expect(resolveSite({ host: root, rootDomain: root, queryTenant: "wezads", queryRouting: false })).toEqual({
+      kind: "platform",
+    })
+  })
+
+  it("never lets ?tenant= switch workspaces on a customer's custom domain", () => {
+    expect(
+      resolveSite({ host: "crm.client.com", rootDomain: root, queryTenant: "wezads", queryRouting: true })
+    ).toEqual({ kind: "tenant", site: "crm.client.com", via: "custom-domain" })
+  })
+
+  it("builds workspace links with ?tenant= instead of a subdomain", () => {
+    expect(tenantUrl({ slug: "wezads" }, "/login?email=a%40b.c", root, "query")).toBe(
+      "https://app.wezigns.in/login?email=a%40b.c&tenant=wezads"
+    )
+    expect(tenantUrl({ slug: "wezads" }, "/login", root, "subdomain")).toBe("https://wezads.app.wezigns.in/login")
+    // A verified custom domain still wins.
+    expect(
+      tenantUrl({ slug: "wezads", customDomain: "crm.client.com", domainVerified: true }, "/", root, "query")
+    ).toBe("https://crm.client.com/")
+  })
+
+  it("defaults to query on vercel.app and subdomain on a real domain", () => {
+    const saved = process.env.NEXT_PUBLIC_TENANT_ROUTING
+    delete process.env.NEXT_PUBLIC_TENANT_ROUTING
+    expect(getTenantRouting("myapp.vercel.app")).toBe("query")
+    expect(getTenantRouting("yourcrm.com")).toBe("subdomain")
+    expect(getTenantRouting("localhost:3000")).toBe("subdomain")
+    process.env.NEXT_PUBLIC_TENANT_ROUTING = " Query "
+    expect(getTenantRouting("yourcrm.com")).toBe("query")
+    process.env.NEXT_PUBLIC_TENANT_ROUTING = "nonsense"
+    expect(getTenantRouting("yourcrm.com")).toBe("subdomain")
+    if (saved === undefined) delete process.env.NEXT_PUBLIC_TENANT_ROUTING
+    else process.env.NEXT_PUBLIC_TENANT_ROUTING = saved
+  })
+
+  it("keeps the platform's own pages out of a remembered workspace", () => {
+    for (const path of ["/signup", "/signin", "/admin", "/admin/tenants"]) expect(isPlatformPath(path)).toBe(true)
+    for (const path of ["/", "/login", "/dashboard", "/signupx", "/administrator"]) expect(isPlatformPath(path)).toBe(false)
   })
 })

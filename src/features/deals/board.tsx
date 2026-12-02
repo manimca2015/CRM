@@ -53,6 +53,9 @@ const ALL_OWNERS = "all"
 
 const isStageId = (id: UniqueIdentifier) => String(id).startsWith(STAGE_PREFIX)
 
+/** A move back to the column a card just left, sooner than this, is layout feedback, not intent. */
+const REVERSE_HOP_MS = 150
+
 function buildColumns(stages: StageOption[], deals: DealRecord[]): Columns {
   const columns: Columns = {}
   for (const stage of stages) columns[stage.id] = []
@@ -265,41 +268,58 @@ export function DealsBoard({
       })
   }
 
+  // The drag in progress, readable synchronously. dnd-kit can call these
+  // handlers several times before React re-renders, so they must not decide
+  // from the `drag` captured by an older render.
+  const dragRef = useRef<{ id: string; columns: Columns } | null>(null)
+  const lastHop = useRef<{ from: string; to: string; at: number } | null>(null)
+
+  function updateDrag(next: { id: string; columns: Columns } | null) {
+    dragRef.current = next
+    setDrag(next)
+  }
+
   function onDragStart({ active }: DragStartEvent) {
     lastOverId.current = null
-    setDrag({ id: String(active.id), columns })
+    lastHop.current = null
+    updateDrag({ id: String(active.id), columns })
   }
 
   function onDragOver({ active, over }: DragOverEvent) {
-    if (!over) return
+    const current = dragRef.current
+    if (!current || !over) return
     const activeId = String(active.id)
-    const overId = over.id
-    const translated = active.rect.current.translated
-    const below = translated ? translated.top > over.rect.top + over.rect.height / 2 : false
+    const from = findStage(current.columns, activeId)
+    const to = findStage(current.columns, over.id)
+    if (!from || !to || from === to) return
 
-    // Functional update: this handler can run with a stale closure, and must
-    // return the same state (no re-render) when there is nothing to change.
-    setDrag((current) => {
-      if (!current) return current
-      const from = findStage(current.columns, activeId)
-      const to = findStage(current.columns, overId)
-      if (!from || !to || from === to) return current
+    // Moving a card changes the layout, which can change what is "under" it,
+    // which would move it straight back: a ping-pong that never settles and
+    // ends in React's "Maximum update depth exceeded". A person cannot reverse
+    // a move this quickly, so an immediate reversal is that feedback: drop it.
+    // An event handler, not render: reading the clock here is fine.
+    // eslint-disable-next-line react-hooks/purity
+    const now = performance.now()
+    const hop = lastHop.current
+    if (hop && hop.from === to && hop.to === from && now - hop.at < REVERSE_HOP_MS) return
 
-      // Entering another column: put the card where the pointer is.
-      const target = current.columns[to] ?? []
-      let index = target.length
-      if (!isStageId(overId)) {
-        const overIndex = target.indexOf(String(overId))
-        index = overIndex < 0 ? target.length : overIndex + (below ? 1 : 0)
-      }
-      movedColumn.current = true
-      return { id: activeId, columns: applyMove(current.columns, activeId, to, index) }
-    })
+    // Entering another column: put the card where the pointer is.
+    const target = current.columns[to] ?? []
+    let index = target.length
+    if (!isStageId(over.id)) {
+      const overIndex = target.indexOf(String(over.id))
+      const translated = active.rect.current.translated
+      const below = translated ? translated.top > over.rect.top + over.rect.height / 2 : false
+      index = overIndex < 0 ? target.length : overIndex + (below ? 1 : 0)
+    }
+    movedColumn.current = true
+    lastHop.current = { from, to, at: now }
+    updateDrag({ id: activeId, columns: applyMove(current.columns, activeId, to, index) })
   }
 
   function onDragEnd({ active, over }: DragEndEvent) {
-    const current = drag
-    setDrag(null)
+    const current = dragRef.current
+    updateDrag(null)
     if (!current || !over) return
 
     const activeId = String(active.id)
@@ -403,7 +423,7 @@ export function DealsBoard({
         onDragStart={onDragStart}
         onDragOver={onDragOver}
         onDragEnd={onDragEnd}
-        onDragCancel={() => setDrag(null)}
+        onDragCancel={() => updateDrag(null)}
         accessibility={{
           announcements,
           screenReaderInstructions: {

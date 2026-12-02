@@ -5,6 +5,8 @@ import { chromium } from "playwright-core"
 
 export const BASE = process.env.E2E_BASE_URL || "http://demo-org.localhost:3000"
 export const PASSWORD = process.env.SEED_PASSWORD || process.env.E2E_PASSWORD
+/** Set for a server using query routing (one host, ?tenant=slug). */
+export const TENANT = process.env.E2E_TENANT || ""
 export const SHOTS = process.env.E2E_SHOTS || "e2e-screenshots"
 
 export async function launch() {
@@ -44,7 +46,8 @@ export async function signIn(browser, role, viewport = { width: 1440, height: 90
     if (response.status() >= 500) problems.push(`HTTP ${response.status()} ${response.url()}`)
   })
   page.__problems = problems
-  await page.goto(`${BASE}/login`)
+  // With query routing the workspace is picked by ?tenant= (then remembered).
+  await page.goto(`${BASE}/login${TENANT ? `?tenant=${TENANT}` : ""}`)
   await page.getByLabel("Email").fill(`${role}@demo.test`)
   await page.getByLabel("Password").fill(PASSWORD)
   await page.getByRole("button", { name: "Sign in", exact: true }).click()

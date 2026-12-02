@@ -4,12 +4,15 @@ import {
   SITE_HEADER,
   TENANT_COOKIE,
   getRootDomain,
+  getTenantRouting,
+  isPlatformPath,
   resolveSite,
 } from "@/lib/tenant-routing"
 
 // White-label routing (Next.js 16 names this file proxy.ts; it was middleware.ts).
 // Resolves the tenant from the Host header (subdomain or custom domain), or
-// from `?tenant=` on localhost / *.vercel.app, then:
+// from `?tenant=` on localhost / *.vercel.app (and on the root domain when
+// NEXT_PUBLIC_TENANT_ROUTING=query), then:
 //   - forwards the result to the app in the `x-site` request header, and
 //   - rewrites page requests to the internal `/sites/[site]/...` tree.
 // This is string work only. Whether the tenant exists and whether the user may
@@ -23,12 +26,20 @@ export function proxy(request: NextRequest) {
   }
 
   const hasQueryTenant = searchParams.has("tenant")
-  const resolution = resolveSite({
+  const rootDomain = getRootDomain()
+  const resolved = resolveSite({
     host: request.headers.get("host"),
-    rootDomain: getRootDomain(),
+    rootDomain,
     queryTenant: hasQueryTenant ? searchParams.get("tenant") : undefined,
     cookieTenant: request.cookies.get(TENANT_COOKIE)?.value,
+    queryRouting: getTenantRouting(rootDomain) === "query",
   })
+  // A remembered `?tenant=` must not swallow the platform's own pages
+  // (create a workspace, platform admin): those stay the platform's.
+  const resolution =
+    resolved.kind === "tenant" && resolved.via === "fallback" && isPlatformPath(pathname)
+      ? ({ kind: "platform" } as const)
+      : resolved
 
   // Never trust a client-supplied tenant header.
   const headers = new Headers(request.headers)
@@ -49,7 +60,7 @@ export function proxy(request: NextRequest) {
       if (pathname !== "/") {
         login.searchParams.set("next", pathname + request.nextUrl.search)
       }
-      if (hasQueryTenant) login.searchParams.set("tenant", resolution.site)
+      if (resolution.via === "fallback") login.searchParams.set("tenant", resolution.site)
       response = NextResponse.redirect(login)
     } else {
       const url = request.nextUrl.clone()
@@ -61,8 +72,9 @@ export function proxy(request: NextRequest) {
   }
 
   if (hasQueryTenant) {
-    if (resolution.kind === "tenant" && resolution.via === "fallback") {
-      response.cookies.set(TENANT_COOKIE, resolution.site, {
+    if (resolved.kind === "tenant" && resolved.via === "fallback") {
+      const site = resolved.site
+      response.cookies.set(TENANT_COOKIE, site, {
         httpOnly: true,
         sameSite: "lax",
         secure: request.nextUrl.protocol === "https:",
