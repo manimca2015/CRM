@@ -13,11 +13,21 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "CRM";
+const appName = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM";
 
 export const metadata: Metadata = {
   title: { default: appName, template: `%s · ${appName}` },
   description: "Manage your team, contacts, and sales pipeline.",
+  // Declared here, not as app/favicon.ico: a root favicon.ico file is attached
+  // to every route and cannot be overridden, which would put the platform's
+  // icon on white-label workspaces. Workspace layouts replace this whole set.
+  icons: {
+    icon: [
+      { url: "/brand/favicon.ico", sizes: "48x48" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: "/apple-icon.png",
+  },
 };
 
 export const viewport: Viewport = {

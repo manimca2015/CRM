@@ -79,7 +79,7 @@ export function getTenantRouting(rootDomain = getRootDomain()): TenantRouting {
  * would otherwise turn every path into that workspace's, these stay the
  * platform's, so "Create workspace" and the admin are always reachable.
  */
-export const PLATFORM_PATHS = ["/signup", "/signin", "/admin"]
+export const PLATFORM_PATHS = ["/signup", "/signin", "/admin", "/privacy", "/terms"]
 
 export function isPlatformPath(pathname: string) {
   return PLATFORM_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))

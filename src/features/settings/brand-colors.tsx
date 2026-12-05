@@ -22,7 +22,7 @@ const FIELDS: Array<{ key: ColorKey; label: string; hint: string }> = [
 ]
 
 /** What the native picker shows while a field is empty or mid-edit. */
-const PICKER_FALLBACK = "#171717"
+const PICKER_FALLBACK = "#4f35e8"
 
 function ColorField({
   field,

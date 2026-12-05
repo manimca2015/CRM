@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { BrandLogo } from "@/components/shell/brand-logo"
+import { PlatformLogo } from "@/components/shell/platform-logo"
 
 /** Centered card for sign-in style pages, carrying the tenant's own branding. */
 export function AuthCard({
@@ -9,9 +10,12 @@ export function AuthCard({
   description,
   children,
   footer,
+  platform = false,
 }: {
   brandName: string
   logoUrl?: string | null
+  /** A page of the platform itself: show the platform's logo, not a workspace's. */
+  platform?: boolean
   title: string
   description?: ReactNode
   children: ReactNode
@@ -21,7 +25,11 @@ export function AuthCard({
     <main className="flex min-h-dvh flex-1 items-center justify-center bg-muted/40 px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex justify-center">
-          <BrandLogo name={brandName} logoUrl={logoUrl} className="h-10" />
+          {platform ? (
+            <PlatformLogo className="h-9" />
+          ) : (
+            <BrandLogo name={brandName} logoUrl={logoUrl} className="h-10" />
+          )}
         </div>
         <div className="rounded-xl border bg-card p-6 text-card-foreground shadow-sm">
           <h1 className="text-xl font-semibold tracking-tight">{title}</h1>

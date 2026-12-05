@@ -1,0 +1,320 @@
+/* Landing page only. Everything is scoped under .lp (set by BrandStage). */
+
+/* Registering --brand as a colour lets the whole page cross-fade when a
+   visitor picks another brand colour: every fill, ring and backdrop that reads
+   var(--brand) follows one transition instead of each element snapping. */
+@property --brand {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #4f35e8;
+}
+
+.lp {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  transition: --brand 520ms var(--ease-out);
+}
+
+/* Browser surfaces follow the brand too. */
+.lp ::selection {
+  background: color-mix(in oklab, var(--brand) 28%, transparent);
+}
+.lp input {
+  caret-color: var(--brand);
+}
+
+/* ---------- Backdrops: the logo's stroke geometry, oversized and cropped ---------- */
+
+.lp-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.lp-backdrop svg {
+  position: absolute;
+  height: 150%;
+  top: -30%;
+  right: -14%;
+  width: auto;
+  max-width: none;
+}
+/* In the hero the linework dissolves toward the copy and the section's lower
+   edge, so it sits behind the product window instead of competing with it. */
+.lp-backdrop-soft svg {
+  height: 170%;
+  top: -46%;
+  right: -22%;
+  mask-image: linear-gradient(to bottom left, #000 30%, transparent 78%);
+}
+.lp-hero-light {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      60% 70% at 82% 18%,
+      color-mix(in oklab, var(--brand) 16%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      40% 50% at 8% 100%,
+      color-mix(in oklab, var(--brand) 8%, transparent),
+      transparent 70%
+    );
+}
+.lp-stroke {
+  fill: none;
+  stroke: var(--brand);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 30;
+  /* pathLength="1" on the element makes the dash maths unit-free. */
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.lp-stroke-a {
+  stroke-opacity: 0.06;
+}
+.lp-stroke-b {
+  stroke-opacity: 0.1;
+}
+.dark .lp-stroke-a {
+  stroke-opacity: 0.12;
+}
+.dark .lp-stroke-b {
+  stroke-opacity: 0.2;
+}
+/* On the solid closing band the linework is drawn in the text colour. */
+.lp-band .lp-stroke {
+  stroke: var(--brand-fg);
+}
+.lp-band .lp-stroke-a {
+  stroke-opacity: 0.09;
+}
+.lp-band .lp-stroke-b {
+  stroke-opacity: 0.16;
+}
+
+/* ---------- Hover: the hit area stays still, a child carries the motion ---------- */
+
+.lp-navlink {
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px
+    no-repeat;
+  padding-bottom: 3px;
+  transition:
+    background-size 260ms var(--ease-out),
+    color 160ms;
+}
+.lp-navlink:hover,
+.lp-navlink:focus-visible {
+  background-size: 100% 1.5px;
+}
+
+.lp-cta {
+  transition:
+    box-shadow 260ms var(--ease-out),
+    filter 160ms;
+}
+.lp-cta:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 14px 28px -14px var(--brand);
+}
+
+.lp-row {
+  position: relative;
+  isolation: isolate;
+  transition: border-color 260ms var(--ease-out);
+}
+.lp-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 -1rem;
+  z-index: -1;
+  border-radius: 0.75rem;
+  background: color-mix(in oklab, var(--brand) 6%, transparent);
+  opacity: 0;
+  transition: opacity 260ms var(--ease-out);
+}
+.lp-row:hover {
+  border-color: var(--brand);
+}
+.lp-row:hover::before {
+  opacity: 1;
+}
+
+.lp-plan-surface {
+  transition:
+    transform 340ms var(--ease-out),
+    box-shadow 340ms var(--ease-out),
+    border-color 200ms;
+}
+.lp-plan:hover .lp-plan-surface,
+.lp-plan:focus-within .lp-plan-surface {
+  transform: translateY(-6px);
+  border-color: var(--brand);
+  box-shadow: 0 28px 48px -30px color-mix(in oklab, var(--brand) 70%, black);
+}
+
+.lp-frame-inner {
+  transition: transform 420ms var(--ease-out);
+}
+.lp-frame:nth-child(odd) .lp-frame-inner {
+  transform: rotate(-1.4deg);
+}
+.lp-frame:nth-child(even) .lp-frame-inner {
+  transform: rotate(1.4deg) translateY(14px);
+}
+.lp-frame:hover .lp-frame-inner {
+  transform: rotate(0deg) translateY(-4px);
+}
+
+/* The hero window leans toward the pointer (set from JS as --rx / --ry). */
+.lp-tilt {
+  perspective: 1400px;
+}
+.lp-tilt-inner {
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 260ms var(--ease-out);
+  will-change: transform;
+}
+
+/* The deal that closes in the hero. */
+.lp-deal {
+  position: relative;
+  z-index: 1;
+  transition:
+    transform 760ms var(--ease-out),
+    box-shadow 300ms,
+    border-color 300ms;
+}
+.lp-deal[data-won="true"] {
+  /* One column to the right: own width + two column paddings + the gap. */
+  transform: translateX(calc(100% + 1.5rem));
+  border-color: var(--brand);
+  box-shadow: 0 10px 22px -14px var(--brand);
+}
+.lp-won-chip {
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 240ms 520ms,
+    transform 420ms 520ms var(--ease-out);
+}
+.lp-deal[data-won="true"] .lp-won-chip {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Questions open and close instead of snapping (where the browser can). */
+.lp-faq {
+  interpolate-size: allow-keywords;
+}
+.lp-faq::details-content {
+  block-size: 0;
+  overflow: clip;
+  transition:
+    block-size 320ms var(--ease-out),
+    content-visibility 320ms allow-discrete;
+}
+.lp-faq[open]::details-content {
+  block-size: auto;
+}
+.lp-faq summary {
+  transition: color 160ms;
+}
+.lp-faq summary:hover {
+  color: var(--brand);
+}
+.dark .lp-faq summary:hover {
+  color: color-mix(in oklab, var(--brand) 60%, white);
+}
+
+/* ---------- Motion: one authored sequence on load, nothing on a loop ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-line {
+    display: block;
+    overflow: clip;
+    /* Room for descenders, which the clip would otherwise shave. */
+    padding-bottom: 0.12em;
+    margin-bottom: -0.12em;
+  }
+  .lp-line > span {
+    display: block;
+    animation: lp-rise 780ms var(--ease-out) both;
+    animation-delay: calc(var(--i, 0) * 90ms);
+  }
+  .lp-after-title {
+    animation: lp-settle 700ms var(--ease-out) 380ms both;
+  }
+  .lp-window {
+    animation: lp-arrive 900ms var(--ease-out) 240ms both;
+  }
+  .lp-stroke {
+    animation: lp-draw 1500ms var(--ease-out) both;
+  }
+  .lp-stroke-b {
+    animation-delay: 220ms;
+  }
+
+  /* The line joining the four steps draws as the section scrolls into view. */
+  @supports (animation-timeline: view()) {
+    .lp-steps-line {
+      transform-origin: 0 50%;
+      animation: lp-grow linear both;
+      animation-timeline: view();
+      animation-range: entry 35% cover 42%;
+    }
+    .lp-header {
+      animation: lp-header-edge linear both;
+      animation-timeline: scroll();
+      animation-range: 0 120px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp,
+  .lp * {
+    transition-duration: 1ms !important;
+  }
+  .lp-frame .lp-frame-inner,
+  .lp-frame:hover .lp-frame-inner,
+  .lp-plan:hover .lp-plan-surface,
+  .lp-tilt-inner {
+    transform: none !important;
+  }
+}
+
+@keyframes lp-rise {
+  from {
+    transform: translateY(105%);
+  }
+}
+@keyframes lp-settle {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes lp-arrive {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(28px) scale(0.975);
+  }
+}
+@keyframes lp-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes lp-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes lp-header-edge {
+  to {
+    border-bottom-color: var(--border);
+  }
+}

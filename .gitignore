@@ -43,3 +43,6 @@ next-env.d.ts
 
 # browser smoke test output
 /e2e-screenshots
+
+# logo build scratch (fonts, node_modules, renders)
+/brand/work

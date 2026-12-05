@@ -4,11 +4,11 @@ import { Suspense } from "react"
 import { AuthCard, AuthCardSkeleton } from "@/features/auth/auth-card"
 import { CreateWorkspaceForm } from "@/features/platform/create-workspace-form"
 import { getSessionUser } from "@/lib/context"
-import { getRootDomain } from "@/lib/tenant-routing"
+import { getRootDomain, getTenantRouting } from "@/lib/tenant-routing"
 
 export const metadata: Metadata = { title: "Create a workspace" }
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "CRM"
+const appName = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM"
 
 export default function SignupPage() {
   return (
@@ -22,6 +22,7 @@ async function Signup() {
   const user = await getSessionUser()
   return (
     <AuthCard
+      platform
       brandName={appName}
       title="Create your workspace"
       description="Your own branded CRM, ready in a minute."
@@ -31,7 +32,7 @@ async function Signup() {
         </Link>
       }
     >
-      <CreateWorkspaceForm rootDomain={getRootDomain()} signedInAs={user?.email ?? null} />
+      <CreateWorkspaceForm rootDomain={getRootDomain()} routing={getTenantRouting()} signedInAs={user?.email ?? null} />
     </AuthCard>
   )
 }

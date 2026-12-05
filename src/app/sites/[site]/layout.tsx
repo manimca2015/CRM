@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { Suspense, type ReactNode } from "react"
-import { brandCss } from "@/lib/branding"
+import { brandCss, normalizeHex, readableTextOn } from "@/lib/branding"
 import { getTenantBySite } from "@/lib/tenant"
 
 // Root of every tenant (white-labeled) site. Requests arrive here through the
@@ -14,13 +14,29 @@ async function loadTenant(params: Params) {
   return getTenantBySite(decodeURIComponent(site))
 }
 
+/**
+ * A favicon for a workspace that has not uploaded one: its initial on its
+ * brand color, as an inline SVG.
+ */
+function monogramIcon(name: string, color: string | undefined) {
+  const fill = normalizeHex(color) ?? "#4f35e8"
+  // Letters and digits only, so nothing in a workspace name can break the markup.
+  const letter = (name.trim().match(/[\p{L}\p{N}]/u)?.[0] ?? "•").toUpperCase()
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">` +
+    `<rect width="32" height="32" rx="7" fill="${fill}"/>` +
+    `<text x="16" y="22.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="19" font-weight="700" fill="${readableTextOn(fill)}">${letter}</text></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const tenant = await loadTenant(params)
   if (!tenant) return {}
   return {
     title: { default: tenant.name, template: `%s · ${tenant.name}` },
     description: `${tenant.name} workspace`,
-    icons: tenant.branding.faviconUrl ? { icon: tenant.branding.faviconUrl } : undefined,
+    // Never fall back to the platform's favicon: a workspace is white-label.
+    icons: { icon: tenant.branding.faviconUrl || monogramIcon(tenant.name, tenant.branding.primaryColor) },
   }
 }
 

@@ -10,11 +10,12 @@ import { FindWorkspaceForm } from "@/features/platform/find-workspace-form"
 
 export const metadata: Metadata = { title: "Sign in" }
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "CRM"
+const appName = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM"
 
 export default function PlatformLoginPage() {
   return (
     <AuthCard
+      platform
       brandName={appName}
       title="Sign in to your workspace"
       description="Enter your workspace name and we'll take you to its sign-in page."

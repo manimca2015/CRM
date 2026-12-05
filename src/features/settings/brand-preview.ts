@@ -31,14 +31,14 @@ const BASE = {
   light: {
     background: "#ffffff",
     foreground: "#0a0a0a",
-    primary: "#171717",
+    primary: "#4f35e8",
     secondary: "#f5f5f5",
     accent: "#f5f5f5",
   },
   dark: {
     background: "#0a0a0a",
     foreground: "#fafafa",
-    primary: "#e5e5e5",
+    primary: "#6f5af0",
     secondary: "#262626",
     accent: "#262626",
   },

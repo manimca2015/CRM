@@ -5,6 +5,7 @@ import { useState, useTransition, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { cn } from "@/lib/utils"
 import { createWorkspaceAction } from "./actions"
 
 function toSlug(value: string) {
@@ -17,9 +18,12 @@ function toSlug(value: string) {
 
 export function CreateWorkspaceForm({
   rootDomain,
+  routing,
   signedInAs,
 }: {
   rootDomain: string
+  /** How workspaces are addressed, so the preview shows the address they will really get. */
+  routing: "subdomain" | "query"
   /** Email of the current session, if any; hides the account fields. */
   signedInAs: string | null
 }) {
@@ -77,7 +81,15 @@ export function CreateWorkspaceForm({
 
       <div className="space-y-1.5">
         <Label htmlFor="slug">Workspace URL</Label>
-        <div className="flex h-11 items-center rounded-lg border bg-background pr-3 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+        <div
+          className={cn(
+            "flex h-11 items-center rounded-lg border bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50",
+            routing === "query" ? "pl-3" : "pr-3"
+          )}
+        >
+          {routing === "query" && (
+            <span className="shrink-0 text-sm text-muted-foreground">{rootDomain}/?tenant=</span>
+          )}
           <input
             id="slug"
             required
@@ -89,10 +101,15 @@ export function CreateWorkspaceForm({
             maxLength={40}
             autoCapitalize="none"
             spellCheck={false}
-            className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-sm outline-none"
+            className={cn(
+              "h-full min-w-0 flex-1 bg-transparent text-sm outline-none",
+              routing === "query" ? "pr-2.5 pl-0.5" : "px-2.5"
+            )}
             aria-invalid={Boolean(fieldErrors.slug)}
           />
-          <span className="shrink-0 text-sm text-muted-foreground">.{rootDomain}</span>
+          {routing === "subdomain" && (
+            <span className="shrink-0 text-sm text-muted-foreground">.{rootDomain}</span>
+          )}
         </div>
         {fieldError("slug")}
       </div>

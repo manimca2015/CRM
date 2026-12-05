@@ -13,7 +13,7 @@ import { getSessionUser, isSuperAdmin } from "@/lib/context"
 
 export const metadata: Metadata = { title: "Platform sign in", robots: { index: false } }
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "CRM"
+const appName = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM"
 
 export default function PlatformSignInPage() {
   return (
@@ -36,7 +36,8 @@ async function SignIn() {
   if (user) {
     return (
       <AuthCard
-        brandName={appName}
+        platform
+      brandName={appName}
         title="No platform access"
         description={
           <>
@@ -54,6 +55,7 @@ async function SignIn() {
 
   return (
     <AuthCard
+      platform
       brandName={appName}
       title="Platform sign in"
       description="For platform administrators. Workspace members sign in at their workspace's address."

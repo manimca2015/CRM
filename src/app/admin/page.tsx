@@ -4,7 +4,7 @@ import Link from "next/link"
 import { notFound, redirect } from "next/navigation"
 import { Suspense } from "react"
 import { EmptyState } from "@/components/empty-state"
-import { BrandLogo } from "@/components/shell/brand-logo"
+import { PlatformLogo } from "@/components/shell/platform-logo"
 import { ThemeToggle } from "@/components/shell/theme-toggle"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -20,8 +20,6 @@ import { getPlan } from "@/lib/plans"
 import { tenantUrl } from "@/lib/tenant-routing"
 
 export const metadata: Metadata = { title: "Platform admin", robots: { index: false } }
-
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "CRM"
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>
 
@@ -79,7 +77,12 @@ async function Admin({ searchParams }: { searchParams: SearchParams }) {
     <div className="flex min-h-dvh flex-col">
       <header className="border-b">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-2 px-4 md:px-6">
-          <BrandLogo name={`${appName} admin`} />
+          <span className="flex items-center gap-3">
+            <PlatformLogo className="h-7" />
+            <span className="rounded-md border px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+              Admin
+            </span>
+          </span>
           <div className="flex items-center gap-2">
             <span className="hidden text-sm text-muted-foreground sm:inline">{user.email}</span>
             <ThemeToggle />

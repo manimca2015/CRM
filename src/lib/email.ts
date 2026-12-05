@@ -33,11 +33,11 @@ const escapeHtml = (value: string) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
 
-const PLATFORM_NAME = process.env.NEXT_PUBLIC_APP_NAME || "CRM"
+const PLATFORM_NAME = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM"
 
 export function renderEmail(tenant: EmailTenant | null, content: EmailContent) {
   const brandName = tenant?.settings.email?.senderName || tenant?.name || PLATFORM_NAME
-  const color = normalizeHex(tenant?.branding.primaryColor) ?? "#171717"
+  const color = normalizeHex(tenant?.branding.primaryColor) ?? "#4f35e8"
   const footer =
     tenant?.settings.email?.footerText || `Sent by ${brandName}.`
   let logoUrl = tenant?.branding.logoUrl

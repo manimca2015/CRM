@@ -203,7 +203,7 @@ describe("query routing on a production root domain", () => {
   })
 
   it("keeps the platform's own pages out of a remembered workspace", () => {
-    for (const path of ["/signup", "/signin", "/admin", "/admin/tenants"]) expect(isPlatformPath(path)).toBe(true)
+    for (const path of ["/signup", "/signin", "/admin", "/admin/tenants", "/privacy", "/terms"]) expect(isPlatformPath(path)).toBe(true)
     for (const path of ["/", "/login", "/dashboard", "/signupx", "/administrator"]) expect(isPlatformPath(path)).toBe(false)
   })
 })
