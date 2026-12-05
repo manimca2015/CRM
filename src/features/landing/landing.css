@@ -177,31 +177,36 @@
   will-change: transform;
 }
 
-/* The deal that closes in the hero. */
-.lp-deal {
+/* The dashboard replica in the hero: laid out at a desktop width, then scaled
+   to the room it has. --s is set from JS (useFitScale); the defaults here are
+   close enough that the first paint does not jump. */
+.lp-mock {
+  --mock-w: 1040;
+  --mock-h: 760;
   position: relative;
-  z-index: 1;
-  transition:
-    transform 760ms var(--ease-out),
-    box-shadow 300ms,
-    border-color 300ms;
+  overflow: hidden;
+  aspect-ratio: var(--mock-w) / var(--mock-h);
+  pointer-events: none;
+  user-select: none;
 }
-.lp-deal[data-won="true"] {
-  /* One column to the right: own width + two column paddings + the gap. */
-  transform: translateX(calc(100% + 1.5rem));
-  border-color: var(--brand);
-  box-shadow: 0 10px 22px -14px var(--brand);
+.lp-mock-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--mock-w) * 1px);
+  height: calc(var(--mock-h) * 1px);
+  transform-origin: 0 0;
+  transform: scale(var(--s, 0.55));
 }
-.lp-won-chip {
-  opacity: 0;
-  transform: scale(0.6);
-  transition:
-    opacity 240ms 520ms,
-    transform 420ms 520ms var(--ease-out);
-}
-.lp-deal[data-won="true"] .lp-won-chip {
-  opacity: 1;
-  transform: scale(1);
+/* On phones the sidebar is dropped and the canvas narrowed, so type stays legible. */
+@media (max-width: 639.98px) {
+  .lp-mock {
+    --mock-w: 640;
+    --mock-h: 720;
+  }
+  .lp-mock-canvas {
+    transform: scale(var(--s, 0.54));
+  }
 }
 
 /* Questions open and close instead of snapping (where the browser can). */
