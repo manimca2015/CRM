@@ -2,6 +2,7 @@ import { Suspense, type ReactNode } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WorkspaceProvider, type Workspace } from "@/components/workspace-provider"
 import { CommandPalette } from "@/features/search/command-palette"
+import { importCountry, isAiAvailable } from "@/lib/ai"
 import { requireTenantContext } from "@/lib/context"
 import { BrandLogo } from "./brand-logo"
 import { MobileNav } from "./mobile-nav"
@@ -25,6 +26,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
       name: tenant.name,
       slug: tenant.slug,
       logoUrl: tenant.branding.logoUrl ?? null,
+      aiAvailable: isAiAvailable(tenant.settings),
+      importCountry: importCountry(tenant.settings),
       customFields: {
         contact: tenant.settings.customFields?.contact ?? [],
         company: tenant.settings.customFields?.company ?? [],

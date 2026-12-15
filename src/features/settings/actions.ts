@@ -12,6 +12,7 @@ import {
   uploadBrandingAsset,
 } from "@/lib/storage"
 import { formatBytes } from "@/lib/format"
+import { IMPORT_COUNTRY_CODES } from "./import-countries"
 import { sniffImageType } from "./image-sniff"
 import { mutateTenant, refreshTenant } from "./tenant-row"
 
@@ -20,6 +21,11 @@ import { mutateTenant, refreshTenant } from "./tenant-row"
 const generalSchema = z.object({
   name: z.string().trim().min(2, "Enter a workspace name.").max(80, "Keep the name under 80 characters."),
   repVisibility: z.enum(["own", "all"]),
+  aiEnabled: z.boolean(),
+  importCountry: z
+    .string()
+    .regex(/^[A-Z]{2}$/)
+    .refine((code) => IMPORT_COUNTRY_CODES.includes(code), "Choose a country from the list."),
 })
 
 export async function updateGeneralAction(raw: unknown) {
@@ -29,7 +35,12 @@ export async function updateGeneralAction(raw: unknown) {
       const { after } = await mutateTenant(ctx, (row) => ({
         patch: {
           name: input.name,
-          settings: { ...row.settings, repVisibility: input.repVisibility },
+          settings: {
+            ...row.settings,
+            repVisibility: input.repVisibility,
+            ai: { ...row.settings.ai, enabled: input.aiEnabled },
+            import: { ...row.settings.import, defaultCountry: input.importCountry },
+          },
         },
       }))
       refreshTenant(after)

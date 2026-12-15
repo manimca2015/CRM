@@ -5,8 +5,11 @@ import { useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
+import { NativeSelect } from "@/features/contacts/form-fields"
 import { cn } from "@/lib/utils"
 import { updateGeneralAction } from "./actions"
+import { IMPORT_COUNTRIES } from "./import-countries"
 import { FieldError, FormError, SettingsSection } from "./ui"
 import { useAction } from "./use-action"
 
@@ -25,14 +28,34 @@ const VISIBILITY_OPTIONS: Array<{ value: Visibility; title: string; body: string
   },
 ]
 
-export function GeneralForm({ name, repVisibility }: { name: string; repVisibility: Visibility }) {
+export function GeneralForm({
+  name,
+  repVisibility,
+  aiEnabled,
+  aiConfigured,
+  importCountry,
+}: {
+  name: string
+  repVisibility: Visibility
+  aiEnabled: boolean
+  aiConfigured: boolean
+  importCountry: string
+}) {
   const [workspaceName, setWorkspaceName] = useState(name)
   const [visibility, setVisibility] = useState<Visibility>(repVisibility)
+  const [aiOn, setAiOn] = useState(aiEnabled)
+  const [country, setCountry] = useState(importCountry)
   const { run, pending, error, fieldErrors } = useAction()
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    run(() => updateGeneralAction({ name: workspaceName, repVisibility: visibility }), {
+    run(() => updateGeneralAction({
+        name: workspaceName,
+        repVisibility: visibility,
+        // Without a server key the switch is locked; keep what is stored.
+        aiEnabled: aiConfigured ? aiOn : aiEnabled,
+        importCountry: country,
+      }), {
       success: "Settings saved.",
       inline: true,
     })
@@ -89,6 +112,46 @@ export function GeneralForm({ name, repVisibility }: { name: string; repVisibili
             </label>
           ))}
         </fieldset>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Import"
+        description="How CSV imports are matched and cleaned up."
+      >
+        <div className="space-y-5">
+          <div className="flex max-w-xl items-start justify-between gap-4">
+            <div className="space-y-1">
+              <Label htmlFor="ai-assist">AI assist</Label>
+              <p className="text-sm text-muted-foreground">
+                Suggests how to match unfamiliar CSV columns. Column headers and up to 5 sample rows
+                are sent to Anthropic.
+              </p>
+              {!aiConfigured && (
+                <p className="text-sm text-muted-foreground">AI isn&apos;t set up on this server.</p>
+              )}
+            </div>
+            <Switch
+              id="ai-assist"
+              checked={aiConfigured ? aiOn : aiEnabled}
+              onCheckedChange={setAiOn}
+              disabled={!aiConfigured}
+            />
+          </div>
+          <div className="max-w-md space-y-1.5">
+            <Label htmlFor="import-country">Default phone country</Label>
+            <NativeSelect
+              id="import-country"
+              value={country}
+              onChange={(e) => setCountry(e.target.value)}
+            >
+              {IMPORT_COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+        </div>
       </SettingsSection>
 
       <FormError message={error} />

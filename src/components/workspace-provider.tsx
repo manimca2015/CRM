@@ -12,6 +12,10 @@ export type Workspace = {
     name: string
     slug: string
     logoUrl: string | null
+    /** AI is configured on the server and not switched off for this company. */
+    aiAvailable: boolean
+    /** ISO country used to clean phone numbers on import. */
+    importCountry: string
     customFields: { contact: CustomFieldDef[]; company: CustomFieldDef[] }
   }
   user: { id: string; name: string; email: string; image: string | null }

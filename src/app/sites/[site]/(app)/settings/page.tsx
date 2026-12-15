@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 import { GeneralForm } from "@/features/settings/general-form"
 import { SettingsSkeleton } from "@/features/settings/ui"
+import { aiConfigured, importCountry } from "@/lib/ai"
 import { requirePermission } from "@/lib/context"
 
 export const metadata: Metadata = { title: "Settings" }
@@ -20,6 +21,9 @@ async function General() {
     <GeneralForm
       name={ctx.tenant.name}
       repVisibility={ctx.tenant.settings.repVisibility ?? "own"}
+      aiEnabled={ctx.tenant.settings.ai?.enabled !== false}
+      aiConfigured={aiConfigured()}
+      importCountry={importCountry(ctx.tenant.settings)}
     />
   )
 }
