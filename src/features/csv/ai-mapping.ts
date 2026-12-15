@@ -13,9 +13,12 @@ export type MappingCaller = (
 export type SuggestedMapping = {
   columns: Array<string | null>
   suggested: Array<[number, "high" | "low"]>
+  /** True when the model was asked but gave no usable answer (error, timeout, refusal). */
+  aiFailed: boolean
 }
 
 const TIMEOUT_MS = 10_000
+const TIMED_OUT = Symbol("timed out")
 
 const SYSTEM_INSTRUCTIONS = `You map the columns of a CSV file to the fields of a CRM contact.
 
@@ -54,16 +57,20 @@ export async function suggestMapping(
   input: { headers: string[]; rows: string[][]; ruleColumns: Array<string | null>; targets: ImportTarget[] },
   call: MappingCaller,
 ): Promise<SuggestedMapping> {
-  const unchanged: SuggestedMapping = { columns: [...input.ruleColumns], suggested: [] }
+  const unchanged = (aiFailed: boolean): SuggestedMapping => ({
+    columns: [...input.ruleColumns],
+    suggested: [],
+    aiFailed,
+  })
   const sample = mappingSample(input.headers, input.rows, input.ruleColumns)
-  if (sample.unmapped.length === 0) return unchanged
+  if (sample.unmapped.length === 0) return unchanged(false)
 
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<null>((resolve) => {
+  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
     timer = setTimeout(() => {
       controller.abort()
-      resolve(null)
+      resolve(TIMED_OUT)
     }, TIMEOUT_MS)
   })
 
@@ -72,13 +79,37 @@ export async function suggestMapping(
       call(buildPrompt(sample, input.targets), controller.signal),
       timeout,
     ])
-    if (!suggestions) return unchanged
+    if (suggestions === TIMED_OUT) {
+      console.warn("[ai-mapping] timed out")
+      return unchanged(true)
+    }
+    if (!suggestions) return unchanged(true)
     const merged = mergeSuggestedMapping(input.ruleColumns, suggestions, input.targets)
-    return { columns: merged.columns, suggested: [...merged.suggested] }
-  } catch {
-    return unchanged
+    return { columns: merged.columns, suggested: [...merged.suggested], aiFailed: false }
+  } catch (err) {
+    console.warn("[ai-mapping] failed", errorMetadata(err))
+    return unchanged(true)
   } finally {
     clearTimeout(timer)
+  }
+}
+
+/**
+ * What is safe to log about a failure: the error class, HTTP status and API
+ * error type. Never the message, request body or prompt, which can echo CSV data.
+ */
+function errorMetadata(err: unknown): { name?: string; status?: number; type?: string } {
+  if (typeof err !== "object" || err === null) return {}
+  const e = err as { name?: unknown; status?: unknown; error?: unknown }
+  const body = (typeof e.error === "object" && e.error !== null ? e.error : {}) as {
+    type?: unknown
+    error?: { type?: unknown } | null
+  }
+  const type = body.error?.type ?? body.type
+  return {
+    name: typeof e.name === "string" ? e.name : undefined,
+    status: typeof e.status === "number" ? e.status : undefined,
+    type: typeof type === "string" ? type : undefined,
   }
 }
 
@@ -106,6 +137,9 @@ export const claudeMappingCaller: MappingCaller = async (prompt, signal) => {
     },
     { signal },
   )
-  if (response.stop_reason === "refusal") return null
-  return response.parsed_output?.columns ?? null
+  if (response.stop_reason === "refusal" || !response.parsed_output) {
+    console.warn("[ai-mapping] no usable reply", { stop_reason: response.stop_reason })
+    return null
+  }
+  return response.parsed_output.columns
 }
