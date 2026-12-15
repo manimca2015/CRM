@@ -1,15 +1,24 @@
 "use server"
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
-import { activities, companies, contacts, contactTags, tags } from "@/db/schema"
+import { activities, companies, contacts, contactTags, duplicateDismissals, tags } from "@/db/schema"
 import { TAG_LIMITS, type Tag } from "@/features/tags/tags"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { aiConfigured, isAiAvailable } from "@/lib/ai"
 import { runAiCall } from "@/lib/ai-call"
 import { can } from "@/lib/permissions"
 import { guardDb } from "./db-guard"
+import {
+  collapsePairs,
+  DUPLICATE_LIMITS,
+  orderPair,
+  pairKey,
+  type DupContact,
+  type DuplicatePair,
+  type DuplicateReason,
+} from "./duplicates"
 import { claudeIndustryCaller } from "./ai-industry"
 import { claudeTagCaller } from "./ai-tags"
 import {
@@ -261,5 +270,162 @@ export async function setCompanyIndustries(raw: {
     )
     revalidatePath("/companies")
     return { updated }
+  })
+}
+
+export type DuplicatePairWithContacts = DuplicatePair & { contacts: [DupContact, DupContact] }
+
+// Pair columns are compared as uuid (c1.id < c2.id); Postgres uuid order and
+// the string order of lowercase canonical uuids (orderPair) agree. Expressions
+// match the migration 0006/0007 indexes so they stay usable.
+const notDismissed = sql`not exists (
+  select 1 from duplicate_dismissals d
+  where d.tenant_id = c1.tenant_id and d.contact_a = c1.id and d.contact_b = c2.id
+)`
+const newerFirst = sql`order by greatest(c1.created_at, c2.created_at) desc, c1.id, c2.id`
+const phoneKey = (alias: string) =>
+  sql.raw(`right(regexp_replace(coalesce(${alias}.phone, ''), '\\D', '', 'g'), 10)`)
+const fullName = (alias: string) => sql.raw(`lower(${alias}.first_name || ' ' || ${alias}.last_name)`)
+
+function duplicateQueries(tenantId: string): Array<{ reason: DuplicateReason; query: SQL }> {
+  const limit = DUPLICATE_LIMITS.perSignal
+  return [
+    {
+      reason: "email",
+      query: sql`
+        select c1.id as a, c2.id as b
+        from contacts c1
+        join contacts c2
+          on c2.tenant_id = c1.tenant_id and lower(c2.email) = lower(c1.email) and c1.id < c2.id
+        where c1.tenant_id = ${tenantId}
+          and btrim(coalesce(c1.email, '')) <> ''
+          and ${notDismissed}
+        ${newerFirst}
+        limit ${limit}
+      `,
+    },
+    {
+      reason: "phone",
+      query: sql`
+        select c1.id as a, c2.id as b
+        from contacts c1
+        join contacts c2
+          on c2.tenant_id = c1.tenant_id and ${phoneKey("c2")} = ${phoneKey("c1")} and c1.id < c2.id
+        where c1.tenant_id = ${tenantId}
+          and length(${phoneKey("c1")}) >= 7
+          and c1.phone !~* '[a-z]'
+          and c2.phone !~* '[a-z]'
+          and ${notDismissed}
+        ${newerFirst}
+        limit ${limit}
+      `,
+    },
+    {
+      // `%` (pg_trgm.similarity_threshold) lets contacts_full_name_trgm_idx
+      // narrow candidates before the stricter similarity() check.
+      reason: "name",
+      query: sql`
+        select c1.id as a, c2.id as b
+        from contacts c1
+        join contacts c2
+          on c2.tenant_id = c1.tenant_id
+          and c2.company_id = c1.company_id
+          and c1.id < c2.id
+          and ${fullName("c2")} % ${fullName("c1")}
+        where c1.tenant_id = ${tenantId}
+          and c1.company_id is not null
+          and similarity(${fullName("c1")}, ${fullName("c2")}) >= 0.8
+          and ${notDismissed}
+        ${newerFirst}
+        limit ${limit}
+      `,
+    },
+  ]
+}
+
+/**
+ * Pairs of contacts that look like the same person: same email, same phone
+ * (last 10 digits), or a near-identical name at the same company. One row per
+ * pair with its strongest reason, newer contacts first within a reason, at
+ * most 100; dismissed pairs left out. Runs under RLS, so only contacts the
+ * member can see are compared.
+ */
+export async function findContactDuplicates(): Promise<ActionResult<{ pairs: DuplicatePairWithContacts[] }>> {
+  return runTenantAction(
+    { schema: z.undefined(), raw: undefined, permission: "records.cleanup" },
+    async (_input, ctx) => {
+      return await guardDb("duplicates", "Couldn't check for duplicates.", () =>
+        ctx.db(async (tx) => {
+          const candidates: DuplicatePair[] = []
+          for (const { reason, query } of duplicateQueries(ctx.tenant.id)) {
+            const result = await tx.execute(query)
+            for (const row of result.rows as Array<{ a: string; b: string }>) {
+              candidates.push({ a: String(row.a).toLowerCase(), b: String(row.b).toLowerCase(), reason })
+            }
+          }
+          if (candidates.length === 0) return { pairs: [] }
+
+          const dismissedRows = await tx
+            .select({ a: duplicateDismissals.contactA, b: duplicateDismissals.contactB })
+            .from(duplicateDismissals)
+          const dismissed = new Set(dismissedRows.map((row) => pairKey(row.a.toLowerCase(), row.b.toLowerCase())))
+          const pairs = collapsePairs(candidates, dismissed)
+          if (pairs.length === 0) return { pairs: [] }
+
+          const ids = [...new Set(pairs.flatMap((pair) => [pair.a, pair.b]))]
+          const rows = await tx
+            .select({
+              id: contacts.id,
+              firstName: contacts.firstName,
+              lastName: contacts.lastName,
+              email: contacts.email,
+              phone: contacts.phone,
+              companyName: companies.name,
+              createdAt: contacts.createdAt,
+            })
+            .from(contacts)
+            .leftJoin(companies, eq(companies.id, contacts.companyId))
+            .where(inArray(contacts.id, ids))
+          const byId = new Map<string, DupContact>(
+            rows.map((row) => [
+              row.id.toLowerCase(),
+              {
+                id: row.id,
+                name: `${row.firstName} ${row.lastName}`.trim(),
+                email: row.email,
+                phone: row.phone,
+                companyName: row.companyName,
+                createdAt: row.createdAt.toISOString(),
+              },
+            ]),
+          )
+          const withContacts: DuplicatePairWithContacts[] = []
+          for (const pair of pairs) {
+            const a = byId.get(pair.a)
+            const b = byId.get(pair.b)
+            if (a && b) withContacts.push({ ...pair, contacts: [a, b] })
+          }
+          return { pairs: withContacts }
+        }),
+      )
+    },
+  )
+}
+
+const dismissSchema = z.object({ a: z.uuid(), b: z.uuid() })
+
+/** Marks two contacts "Not a duplicate" so the finder stops showing the pair. */
+export async function dismissDuplicate(raw: { a: string; b: string }): Promise<ActionResult> {
+  return runTenantAction({ schema: dismissSchema, raw, permission: "records.merge" }, async (input, ctx) => {
+    const [a, b] = orderPair(input.a.toLowerCase(), input.b.toLowerCase())
+    if (a === b) throw new ActionError("Pick two different contacts.")
+    await guardDb("duplicates", "Couldn't save that. Try again.", () =>
+      ctx.db((tx) =>
+        tx
+          .insert(duplicateDismissals)
+          .values({ tenantId: ctx.tenant.id, contactA: a, contactB: b, dismissedBy: ctx.user.id })
+          .onConflictDoNothing(),
+      ),
+    )
   })
 }
