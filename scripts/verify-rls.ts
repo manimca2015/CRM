@@ -8,7 +8,17 @@
 // and that a rep only reaches records they own. Exits non-zero on any leak.
 
 import { eq, sql } from "drizzle-orm"
-import { companies, contacts, deals, tenantMembers, tenants, users } from "../src/db/schema"
+import {
+  companies,
+  contacts,
+  contactTags,
+  deals,
+  duplicateDismissals,
+  tags,
+  tenantMembers,
+  tenants,
+  users,
+} from "../src/db/schema"
 import { db, withTenantDb } from "../src/lib/db"
 import { createTenantWithOwner } from "../src/lib/provision"
 
@@ -49,6 +59,25 @@ async function main() {
     .insert(companies)
     .values({ tenantId: other.id, name: "Other Tenant Co" })
     .returning()
+  // Two contacts, a tag on one and a dismissed pair, all in the other tenant.
+  const otherContacts = await db
+    .insert(contacts)
+    .values([
+      { tenantId: other.id, ownerId: otherUserId, firstName: "Other", lastName: "One" },
+      { tenantId: other.id, ownerId: otherUserId, firstName: "Other", lastName: "Two" },
+    ])
+    .returning()
+  const [otherTag] = await db
+    .insert(tags)
+    .values({ tenantId: other.id, name: "Other tenant tag" })
+    .returning()
+  await db
+    .insert(contactTags)
+    .values({ tenantId: other.id, contactId: otherContacts[0].id, tagId: otherTag.id })
+  const [pairA, pairB] = otherContacts.map((c) => c.id).sort()
+  await db
+    .insert(duplicateDismissals)
+    .values({ tenantId: other.id, contactA: pairA, contactB: pairB })
 
   try {
     const asDemoOwner = { tenantId: demo.id, userId: owner.userId, scope: "all" as const }
@@ -65,6 +94,24 @@ async function main() {
 
     const tenantRows = await withTenantDb(asDemoOwner, (tx) => tx.select().from(tenants))
     check("only the own tenant row is visible", tenantRows.length === 1 && tenantRows[0].id === demo.id)
+
+    // --- Data quality tables ---
+    const seenTags = await withTenantDb(asDemoOwner, (tx) => tx.select().from(tags))
+    check("another tenant's tags are invisible",
+      seenTags.every((t) => t.tenantId === demo.id) && !seenTags.some((t) => t.id === otherTag.id),
+      `${seenTags.length} rows`)
+
+    const seenContactTags = await withTenantDb(asDemoOwner, (tx) => tx.select().from(contactTags))
+    check("another tenant's contact tags are invisible",
+      seenContactTags.every((ct) => ct.tenantId === demo.id) &&
+        !seenContactTags.some((ct) => ct.tagId === otherTag.id),
+      `${seenContactTags.length} rows`)
+
+    const seenDismissals = await withTenantDb(asDemoOwner, (tx) => tx.select().from(duplicateDismissals))
+    check("another tenant's duplicate dismissals are invisible",
+      seenDismissals.every((d) => d.tenantId === demo.id) &&
+        !seenDismissals.some((d) => d.contactA === pairA && d.contactB === pairB),
+      `${seenDismissals.length} rows`)
 
     // --- Cross-tenant writes ---
     const updated = await withTenantDb(asDemoOwner, (tx) =>
@@ -126,7 +173,8 @@ async function main() {
     check("rep's plan-limit count covers the whole workspace",
       repUsage.contacts === allContacts.length, `${repUsage.contacts} contacts`)
     const otherUsage = await usage({ tenantId: other.id, userId: otherUserId, scope: "all" })
-    check("usage counters do not include another tenant's rows", otherUsage.contacts === 0)
+    check("usage counters do not include another tenant's rows",
+      otherUsage.contacts === otherContacts.length, `${otherUsage.contacts} contacts`)
 
     // --- No tenant bound at all ---
     const unbound = await db.transaction(async (tx) => {

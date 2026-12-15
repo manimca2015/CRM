@@ -26,6 +26,10 @@ export type Permission =
   | "records.import"
   | "records.export"
   | "analytics.viewTeam"
+  /** Open the Data quality page and run bulk AI tagging/enrichment. */
+  | "records.cleanup"
+  /** Merge duplicate contacts and dismiss duplicate pairs. */
+  | "records.merge"
 
 const RANK: Record<MemberRole, number> = { rep: 0, manager: 1, admin: 2, owner: 3 }
 
@@ -39,6 +43,8 @@ const MIN_ROLE: Record<Permission, MemberRole> = {
   "records.import": "manager",
   "records.export": "manager",
   "analytics.viewTeam": "manager",
+  "records.cleanup": "manager",
+  "records.merge": "admin",
 }
 
 export function hasRole(role: MemberRole, atLeast: MemberRole) {

@@ -28,6 +28,14 @@ describe("permissions", () => {
     }
   })
 
+  it("lets managers clean up records but only admins merge them", () => {
+    expect(can("manager", "records.cleanup")).toBe(true)
+    expect(can("rep", "records.cleanup")).toBe(false)
+    expect(can("admin", "records.merge")).toBe(true)
+    expect(can("owner", "records.merge")).toBe(true)
+    expect(can("manager", "records.merge")).toBe(false)
+  })
+
   it("scopes reps to their own records unless the tenant opts out", () => {
     expect(recordScope("rep", undefined)).toBe("own")
     expect(recordScope("rep", "own")).toBe("own")

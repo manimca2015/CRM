@@ -1,5 +1,6 @@
 import {
   bigint,
+  check,
   customType,
   boolean,
   date,
@@ -10,6 +11,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -329,6 +331,11 @@ export const contacts = pgTable(
     uniqueIndex("contacts_id_tenant_unique").on(table.id, table.tenantId),
     index("contacts_search_idx").using("gin", table.search),
     index("contacts_tenant_email_idx").on(table.tenantId, table.email),
+    // Duplicate scan matches emails case-insensitively.
+    index("contacts_tenant_email_lower_idx").on(
+      table.tenantId,
+      sql`lower(${table.email})`
+    ),
     index("contacts_tenant_created_idx").on(
       table.tenantId,
       table.createdAt.desc()
@@ -527,5 +534,95 @@ export const attachments = pgTable(
       foreignColumns: [contacts.id, contacts.tenantId],
       name: "attachments_contact_tenant_fk",
     }),
+  ]
+)
+
+// --- Data quality ---------------------------------------------------------
+
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    // "VIP" and "vip" are the same tag.
+    uniqueIndex("tags_tenant_name_lower_unique").on(
+      table.tenantId,
+      sql`lower(${table.name})`
+    ),
+    uniqueIndex("tags_id_tenant_unique").on(table.id, table.tenantId),
+  ]
+)
+
+export const contactTags = pgTable(
+  "contact_tags",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull(),
+    tagId: uuid("tag_id").notNull(),
+    createdBy: text("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.contactId, table.tagId] }),
+    index("contact_tags_tenant_tag_idx").on(table.tenantId, table.tagId),
+    foreignKey({
+      columns: [table.contactId, table.tenantId],
+      foreignColumns: [contacts.id, contacts.tenantId],
+      name: "contact_tags_contact_tenant_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.tagId, table.tenantId],
+      foreignColumns: [tags.id, tags.tenantId],
+      name: "contact_tags_tag_tenant_fk",
+    }).onDelete("cascade"),
+  ]
+)
+
+/** A contact pair someone marked "not a duplicate". Stored with contact_a < contact_b. */
+export const duplicateDismissals = pgTable(
+  "duplicate_dismissals",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    contactA: uuid("contact_a").notNull(),
+    contactB: uuid("contact_b").notNull(),
+    dismissedBy: text("dismissed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.contactA, table.contactB] }),
+    check(
+      "duplicate_dismissals_ordered_pair",
+      sql`${table.contactA} < ${table.contactB}`
+    ),
+    foreignKey({
+      columns: [table.contactA, table.tenantId],
+      foreignColumns: [contacts.id, contacts.tenantId],
+      name: "duplicate_dismissals_contact_a_tenant_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.contactB, table.tenantId],
+      foreignColumns: [contacts.id, contacts.tenantId],
+      name: "duplicate_dismissals_contact_b_tenant_fk",
+    }).onDelete("cascade"),
   ]
 )
