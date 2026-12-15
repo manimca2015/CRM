@@ -25,6 +25,12 @@ export function firstParam(value: string | string[] | undefined): string | undef
   return Array.isArray(value) ? value[0] : value
 }
 
+/** `?tag=` filter: a tag id, or null for anything that is not a uuid. */
+export function parseTagParam(value: string | string[] | undefined): string | null {
+  const tag = firstParam(value)
+  return isUuid(tag) ? tag : null
+}
+
 export function clampPageSize(value: string | undefined): number {
   if (value === undefined || !/^\d+$/.test(value)) return DEFAULT_PAGE_SIZE
   return Math.min(MAX_PAGE_SIZE, Math.max(1, Number(value)))

@@ -7,6 +7,9 @@ import { Badge } from "@/components/ui/badge"
 import { ActivityTimeline } from "@/features/activities/timeline"
 import { Attachments } from "@/features/attachments/attachments"
 import { listCompanyOptions, listMemberOptions } from "@/features/shared/options"
+import { listTags, tagsForContacts } from "@/features/tags/queries"
+import { TagEditor } from "@/features/tags/tag-editor"
+import { isAiAvailable } from "@/lib/ai"
 import { requireTenantContext } from "@/lib/context"
 import { formatCurrency, formatDate, fullName } from "@/lib/format"
 import { ContactDetailActions, ContactOptionsProvider } from "./contact-dialogs"
@@ -22,10 +25,12 @@ export async function ContactDetail({ params }: { params: Promise<{ id: string }
   if (!contact) notFound()
 
   const seesTeam = ctx.scope === "all"
-  const [deals, companies, memberOptions] = await Promise.all([
+  const [deals, companies, memberOptions, contactTags, allTags] = await Promise.all([
     listRelatedDeals(ctx, { contactId: contact.id }),
     listCompanyOptions(ctx),
     seesTeam ? listMemberOptions(ctx) : [],
+    tagsForContacts(ctx, [contact.id]),
+    listTags(ctx),
   ])
   const defs = ctx.tenant.settings.customFields?.contact ?? []
 
@@ -94,6 +99,15 @@ export async function ContactDetail({ params }: { params: Promise<{ id: string }
                 </DetailRow>
               ))}
             </dl>
+          </Panel>
+
+          <Panel title="Tags">
+            <TagEditor
+              contactId={contact.id}
+              tags={contactTags.get(contact.id) ?? []}
+              allTags={allTags.map(({ id, name }) => ({ id, name }))}
+              canSuggest={isAiAvailable(ctx.tenant.settings)}
+            />
           </Panel>
 
           <Panel title={`Deals (${deals.length})`}>

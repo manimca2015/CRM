@@ -11,6 +11,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { listCompanyOptions, listMemberOptions } from "@/features/shared/options"
+import { listTags, tagsForContacts } from "@/features/tags/queries"
+import { TagChips } from "@/features/tags/tag-chips"
 import { requireTenantContext } from "@/lib/context"
 import { formatDate, fullName } from "@/lib/format"
 import {
@@ -41,25 +43,39 @@ export async function ContactsView({ searchParams }: { searchParams: Promise<Sea
   const [params, ctx] = await Promise.all([searchParams, requireTenantContext()])
   // A member limited to their own records has no one else to filter by or assign to.
   const seesTeam = ctx.scope === "all"
-  const [list, companies, memberOptions] = await Promise.all([
+  const [list, companies, memberOptions, allTags] = await Promise.all([
     listContacts(ctx, params),
     listCompanyOptions(ctx),
     seesTeam ? listMemberOptions(ctx) : [],
+    listTags(ctx),
   ])
   const members = memberOptions.map(({ id, name }) => ({ id, name }))
   const { rows, filters, total } = list
+  // One query for the whole page.
+  const rowTags = await tagsForContacts(ctx, rows.map((row) => row.id))
 
   const toolbarFilters: ToolbarFilter[] = [
     ...(seesTeam
       ? [{ name: "owner", label: "Filter by owner", allLabel: "All owners", options: members }]
       : []),
     { name: "company", label: "Filter by company", allLabel: "All companies", options: companies },
+    ...(allTags.length > 0
+      ? [
+          {
+            name: "tag",
+            label: "Filter by tag",
+            allLabel: "All tags",
+            options: allTags.map(({ id, name }) => ({ id, name })),
+          },
+        ]
+      : []),
   ]
 
   const baseQuery = {
     q: filters.q,
     owner: filters.ownerId,
     company: filters.companyId,
+    tag: filters.tagId,
     per: params.per ? list.pageSize : undefined,
   }
   const filtered = hasContactFilters(filters)
@@ -98,6 +114,7 @@ export async function ContactsView({ searchParams }: { searchParams: Promise<Sea
                   <TableHead>Email</TableHead>
                   <TableHead>Phone</TableHead>
                   <TableHead>Company</TableHead>
+                  <TableHead>Tags</TableHead>
                   <TableHead>Owner</TableHead>
                   <TableHead>Added</TableHead>
                   <TableHead className="w-12 pr-2">
@@ -135,6 +152,13 @@ export async function ContactsView({ searchParams }: { searchParams: Promise<Sea
                         EMPTY_VALUE
                       )}
                     </TableCell>
+                    <TableCell className="max-w-56">
+                      {rowTags.get(row.id)?.length ? (
+                        <TagChips tags={rowTags.get(row.id) ?? []} max={3} />
+                      ) : (
+                        EMPTY_VALUE
+                      )}
+                    </TableCell>
                     <TableCell className="max-w-40 truncate">{row.ownerName || EMPTY_VALUE}</TableCell>
                     <TableCell className="text-muted-foreground">{formatDate(row.createdAt)}</TableCell>
                     <TableCell className="pr-2 text-right">
@@ -161,6 +185,7 @@ export async function ContactsView({ searchParams }: { searchParams: Promise<Sea
                 <p className="mt-0.5 truncate text-sm text-muted-foreground">
                   {[row.companyName, row.ownerName].filter(Boolean).join(" · ") || "No company"}
                 </p>
+                <TagChips tags={rowTags.get(row.id) ?? []} max={3} className="mt-2" />
                 <div className="absolute top-2 right-2">
                   <ContactRowMenu contact={toFormValues(row)} />
                 </div>

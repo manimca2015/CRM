@@ -15,7 +15,7 @@ export function ContactsHeaderActions() {
 
   // The export covers what the list is showing: same search and filters.
   const exportParams = new URLSearchParams()
-  for (const key of ["q", "owner", "company"]) {
+  for (const key of ["q", "owner", "company", "tag"]) {
     const value = searchParams.get(key)
     if (value) exportParams.set(key, value)
   }

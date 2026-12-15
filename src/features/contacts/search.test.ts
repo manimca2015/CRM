@@ -5,6 +5,7 @@ import {
   encodeCursor,
   firstParam,
   isUuid,
+  parseTagParam,
 } from "./search"
 
 describe("cursor", () => {
@@ -51,5 +52,15 @@ describe("param helpers", () => {
     expect(clampPageSize("0")).toBe(1)
     expect(clampPageSize("5")).toBe(5)
     expect(clampPageSize("5000")).toBe(100)
+  })
+})
+
+describe("parseTagParam", () => {
+  it("accepts a uuid and rejects anything else", () => {
+    const id = "3f2b8c1e-9d4a-4f6b-8a1c-2e5d7f9b0c3a"
+    expect(parseTagParam(id)).toBe(id)
+    expect(parseTagParam([id, "x"])).toBe(id)
+    expect(parseTagParam("nope")).toBeNull()
+    expect(parseTagParam(undefined)).toBeNull()
   })
 })

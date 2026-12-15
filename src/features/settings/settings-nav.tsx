@@ -10,6 +10,7 @@ export const SETTINGS_TABS = [
   { href: "/settings/branding", label: "Branding" },
   { href: "/settings/pipeline", label: "Pipeline" },
   { href: "/settings/fields", label: "Custom fields" },
+  { href: "/settings/tags", label: "Tags" },
   { href: "/settings/team", label: "Team" },
   { href: "/settings/domain", label: "Domain" },
   { href: "/settings/billing", label: "Billing" },

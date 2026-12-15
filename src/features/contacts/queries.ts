@@ -1,7 +1,7 @@
 import "server-only"
 
 import { and, count, desc, eq, sql, type SQL } from "drizzle-orm"
-import { companies, contacts, deals, pipelineStages, users } from "@/db/schema"
+import { companies, contactTags, contacts, deals, pipelineStages, users } from "@/db/schema"
 import { buildPrefixTsquery } from "@/features/search/tsquery"
 import type { TenantContext } from "@/lib/context"
 import {
@@ -10,6 +10,7 @@ import {
   encodeCursor,
   firstParam,
   isUuid,
+  parseTagParam,
   type Cursor,
   type SearchParams,
 } from "./search"
@@ -22,6 +23,7 @@ export type ContactFilters = {
   q: string
   ownerId: string | null
   companyId: string | null
+  tagId: string | null
 }
 
 export function parseContactFilters(params: SearchParams): ContactFilters {
@@ -31,11 +33,12 @@ export function parseContactFilters(params: SearchParams): ContactFilters {
     q: (firstParam(params.q) ?? "").trim().slice(0, 100),
     ownerId: owner && /^[\w-]{1,100}$/.test(owner) ? owner : null,
     companyId: isUuid(company) ? company : null,
+    tagId: parseTagParam(params.tag),
   }
 }
 
 export function hasContactFilters(filters: ContactFilters) {
-  return Boolean(filters.q || filters.ownerId || filters.companyId)
+  return Boolean(filters.q || filters.ownerId || filters.companyId || filters.tagId)
 }
 
 /** WHERE conditions shared by the list and the export, so they always agree. */
@@ -50,6 +53,11 @@ export function contactConditions(ctx: TenantContext, filters: ContactFilters): 
   }
   if (filters.ownerId) conditions.push(eq(contacts.ownerId, filters.ownerId))
   if (filters.companyId) conditions.push(eq(contacts.companyId, filters.companyId))
+  if (filters.tagId) {
+    conditions.push(
+      sql`exists (select 1 from ${contactTags} where ${contactTags.contactId} = ${contacts.id} and ${contactTags.tagId} = ${filters.tagId})`
+    )
+  }
   return conditions
 }
 
