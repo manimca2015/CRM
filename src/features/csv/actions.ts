@@ -21,6 +21,7 @@ import {
   type DuplicateFlag,
   type RowError,
 } from "./csv"
+import { dbErrorCode } from "./db-error"
 
 const INSERT_CHUNK = 500
 const LOOKUP_CHUNK = 1000
@@ -297,6 +298,11 @@ export async function findImportDuplicatesAction(raw: unknown): Promise<ActionRe
             }
           }
         }
+      }).catch((err: unknown) => {
+        // Drizzle's error message embeds the query parameters, which are CSV
+        // contents. Log the SQLSTATE only and never the error itself.
+        console.warn("[import-duplicates] failed", { code: dbErrorCode(err) })
+        throw new ActionError("Couldn't check for duplicates.")
       })
 
       flags.sort((a, b) => a.line - b.line)

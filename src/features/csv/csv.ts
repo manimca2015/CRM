@@ -226,6 +226,9 @@ export function normalizePhone(value: string, defaultCountry: string): string {
 
 /** Last 10 digits of a phone, for matching the same number written differently. Null under 7 digits. */
 export function phoneMatchKey(value: string | null): string | null {
+  // Letters mean Excel scientific notation ("9.19876E+11"), an extension or free
+  // text: the digits are not a reliable phone number, so never match on them.
+  if (/[a-z]/i.test(value ?? "")) return null
   const digits = (value ?? "").replace(/\D/g, "")
   return digits.length < 7 ? null : digits.slice(-10)
 }

@@ -119,24 +119,23 @@ export function GeneralForm({
         description="How CSV imports are matched and cleaned up."
       >
         <div className="space-y-5">
-          <div className="flex max-w-xl items-start justify-between gap-4">
-            <div className="space-y-1">
-              <Label htmlFor="ai-assist">AI assist</Label>
-              <p className="text-sm text-muted-foreground">
-                Suggests how to match unfamiliar CSV columns. Column headers and up to 5 sample rows
-                are sent to Anthropic.
-              </p>
-              {!aiConfigured && (
-                <p className="text-sm text-muted-foreground">AI isn&apos;t set up on this server.</p>
-              )}
+          {aiConfigured && (
+            <div className="flex max-w-xl items-start justify-between gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="ai-assist">AI assist</Label>
+                <p id="ai-assist-help" className="text-sm text-muted-foreground">
+                  Suggests how to match unfamiliar CSV columns. Column headers and up to 5 sample rows
+                  are sent to Anthropic.
+                </p>
+              </div>
+              <Switch
+                id="ai-assist"
+                checked={aiOn}
+                onCheckedChange={setAiOn}
+                aria-describedby="ai-assist-help"
+              />
             </div>
-            <Switch
-              id="ai-assist"
-              checked={aiConfigured ? aiOn : aiEnabled}
-              onCheckedChange={setAiOn}
-              disabled={!aiConfigured}
-            />
-          </div>
+          )}
           <div className="max-w-md space-y-1.5">
             <Label htmlFor="import-country">Default phone country</Label>
             <NativeSelect

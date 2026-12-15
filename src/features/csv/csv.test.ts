@@ -155,6 +155,17 @@ describe("validateImportRows", () => {
     ])
   })
 
+  it("cleans phones with the workspace default country", () => {
+    const { valid, errors } = validateImportRows({
+      columns: ["firstName", "lastName", "phone"],
+      rows: [["Ava", "Chen", "(212) 555-0199"]],
+      defs,
+      defaultCountry: "US",
+    })
+    expect(errors).toEqual([])
+    expect(valid[0].phone).toBe("+12125550199")
+  })
+
   it("skips malformed rows and reports the spreadsheet line", () => {
     const { valid, errors } = validateImportRows({
       columns,
@@ -249,6 +260,8 @@ describe("cleaning", () => {
     expect(phoneMatchKey("98765-43210")).toBe("9876543210")
     expect(phoneMatchKey("12345")).toBeNull()
     expect(phoneMatchKey(null)).toBeNull()
+    expect(phoneMatchKey("9.19876E+11")).toBeNull()
+    expect(phoneMatchKey("98765 43210 ext 12")).toBeNull()
   })
 
   it("cleans rows and records originals", () => {
@@ -361,6 +374,11 @@ describe("flagFileDuplicates", () => {
 
   it("never flags rows with null or short phones", () => {
     const rows = [record(2, null), record(3, null), record(4, "12345"), record(5, "12345")]
+    expect(flagFileDuplicates(rows)).toEqual([])
+  })
+
+  it("never flags Excel scientific-notation phones", () => {
+    const rows = [record(2, "9.19876E+11"), record(3, "9.19876E+11")]
     expect(flagFileDuplicates(rows)).toEqual([])
   })
 })

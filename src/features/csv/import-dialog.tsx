@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog"
 import { useWorkspace } from "@/components/workspace-provider"
 import { CONTROL_HEIGHT, NativeSelect, useCloseOnHide } from "@/features/contacts/form-fields"
+import { IMPORT_COUNTRIES } from "@/features/settings/import-countries"
 import { cn } from "@/lib/utils"
 import {
   findImportDuplicatesAction,
@@ -458,6 +459,9 @@ function ImportFlow({ onClose }: { onClose: () => void }) {
 
   if (step === "preview" && preview) {
     const shownColumns = columns.flatMap((target, index) => (target ? [{ target, index }] : []))
+    const country = IMPORT_COUNTRIES.find((c) => c.code === workspace.tenant.importCountry)
+    // The list's label is already "India (+91)".
+    const countryNote = country ? country.label : workspace.tenant.importCountry
     return (
       <>
         <DialogHeader>
@@ -468,6 +472,12 @@ function ImportFlow({ onClose }: { onClose: () => void }) {
             Contacts whose email already exists are skipped. Possible duplicates are skipped unless you
             choose to import them.
           </DialogDescription>
+          {columns.includes("phone") && (
+            <p className="text-xs text-muted-foreground">
+              Phone numbers without a country code are treated as {countryNote}. Change this in
+              Settings → General.
+            </p>
+          )}
         </DialogHeader>
 
         <div className="overflow-x-auto rounded-xl border">
