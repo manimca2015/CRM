@@ -1,14 +1,16 @@
 "use client"
 
-import { Loader2, Plus, X } from "lucide-react"
+import { Loader2, Plus, Sparkles, X } from "lucide-react"
 import { useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { suggestContactTags } from "@/features/data-quality/actions"
+import type { TagSuggestion } from "@/features/data-quality/tag-suggest"
 import { useAction } from "@/features/settings/use-action"
 import { addContactTag, removeContactTag } from "./actions"
-import { TAG_LIMITS, tagPickerChoices, type Tag } from "./tags"
+import { findTagByName, TAG_LIMITS, tagPickerChoices, type Tag } from "./tags"
 
 const CREATE = "__create__"
 
@@ -22,11 +24,12 @@ export function TagEditor({
   contactId,
   tags,
   allTags,
+  canSuggest = false,
 }: {
   contactId: string
   tags: Tag[]
   allTags: Tag[]
-  /** Reserved for AI tag suggestions (added separately); not used yet. */
+  /** Shows "Suggest tags" (AI) when the workspace has AI available. */
   canSuggest?: boolean
 }) {
   // Local copies so a change shows at once; re-synced when the server sends new props.
@@ -54,6 +57,48 @@ export function TagEditor({
   // move it as usual.
   const firstChoice = canCreate ? CREATE : (options[0]?.id ?? "")
   const [picked, setPicked] = useState<string | null>(null)
+
+  // AI suggestions: shown until added; nothing is saved without a click on "Add".
+  const [suggestions, setSuggestions] = useState<TagSuggestion[] | null>(null)
+  const [suggestNote, setSuggestNote] = useState<string | null>(null)
+  const shown = (suggestions ?? []).filter((s) =>
+    s.tagId ? !current.some((t) => t.id === s.tagId) : !findTagByName(current, s.name)
+  )
+
+  function suggest() {
+    setSuggestions(null)
+    setSuggestNote(null)
+    run(
+      () => suggestContactTags({ contactIds: [contactId] }),
+      {
+        inline: true,
+        onSuccess: ({ results, aiFailed }) => {
+          const result = results[contactId]
+          if (aiFailed) setSuggestNote("Couldn't get suggestions. Try again.")
+          else if (result === "no-info") {
+            setSuggestNote("Not enough information on this contact to suggest tags.")
+          } else if (!result || result.length === 0) {
+            setSuggestNote("No tag suggestions for this contact.")
+          } else setSuggestions(result)
+        },
+      },
+      "suggest"
+    )
+  }
+
+  function addSuggestion(s: TagSuggestion) {
+    run(
+      () => addContactTag({ contactId, ...(s.tagId ? { tagId: s.tagId } : { name: s.name }) }),
+      {
+        inline: true,
+        onSuccess: (tag) => {
+          added(tag)
+          setSuggestions((list) => list?.filter((item) => item !== s) ?? null)
+        },
+      },
+      `suggest-add:${s.name}`
+    )
+  }
 
   function added(tag: Tag) {
     setCurrent((list) => (list.some((t) => t.id === tag.id) ? list : [...list, tag].sort(byName)))
@@ -185,7 +230,58 @@ export function TagEditor({
             )}
           </PopoverContent>
         </Popover>
+
+        {canSuggest && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 md:h-7"
+            disabled={busy}
+            onClick={suggest}
+          >
+            {pendingKey === "suggest" ? <Loader2 className="animate-spin" /> : <Sparkles />}
+            Suggest tags
+          </Button>
+        )}
       </div>
+
+      {canSuggest && shown.length > 0 && (
+        <div className="space-y-1.5 rounded-md border border-dashed p-2">
+          <p className="text-xs text-muted-foreground">Suggested tags. Add the ones that fit.</p>
+          <ul className="space-y-1">
+            {shown.map((s) => (
+              <li key={s.name} className="flex items-start gap-2 text-sm">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0 md:h-7"
+                  disabled={busy || full}
+                  onClick={() => addSuggestion(s)}
+                  aria-label={`Add tag ${s.name}${s.tagId ? "" : " (new)"}`}
+                >
+                  {pendingKey === `suggest-add:${s.name}` ? (
+                    <Loader2 className="animate-spin" />
+                  ) : (
+                    <Plus />
+                  )}
+                  <span className="max-w-40 truncate">{s.name}</span>
+                  {!s.tagId && (
+                    <Badge variant="outline" className="ml-0.5 h-4 px-1 text-[10px]">
+                      new
+                    </Badge>
+                  )}
+                </Button>
+                <span className="pt-2 text-xs text-muted-foreground md:pt-1">{s.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {canSuggest && suggestNote && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {suggestNote}
+        </p>
+      )}
 
       {full && (
         <p className="text-xs text-muted-foreground">
