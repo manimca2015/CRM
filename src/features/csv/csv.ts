@@ -215,6 +215,25 @@ export function phoneMatchKey(value: string | null): string | null {
   return digits.length < 7 ? null : digits.slice(-10)
 }
 
+// --- Import: duplicates ---------------------------------------------------
+
+/** A row that may already exist. `match` is a display label: "Ravi Kumar (Acme)" or "row 12". */
+export type DuplicateFlag = { line: number; reason: "phone" | "name"; match: string }
+
+/** Rows whose phone matches an earlier row in the same file, flagged against that first row. */
+export function flagFileDuplicates(records: ImportRecord[]): DuplicateFlag[] {
+  const firstLine = new Map<string, number>()
+  const flags: DuplicateFlag[] = []
+  for (const record of records) {
+    const key = phoneMatchKey(record.phone)
+    if (key === null) continue
+    const first = firstLine.get(key)
+    if (first === undefined) firstLine.set(key, record.line)
+    else flags.push({ line: record.line, reason: "phone", match: `row ${first}` })
+  }
+  return flags
+}
+
 /**
  * Checks every row against the column mapping. Invalid rows are reported with
  * their line number and left out of `valid`; nothing is truncated or guessed.

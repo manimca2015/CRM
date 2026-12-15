@@ -10,11 +10,14 @@ import { getPlan, withinLimit } from "@/lib/plans"
 import { isAiAvailable } from "@/lib/ai"
 import { claudeMappingCaller, suggestMapping, type SuggestedMapping } from "./ai-mapping"
 import {
+  FIELD_LIMITS,
   MAX_CELL_LENGTH,
   MAX_IMPORT_ROWS,
   importTargets,
   mappingProblems,
+  phoneMatchKey,
   validateImportRows,
+  type DuplicateFlag,
   type RowError,
 } from "./csv"
 
@@ -43,6 +46,31 @@ const suggestSchema = z.object({
   /** The rule-based mapping, one entry per header (same shape as importSchema.columns). */
   ruleColumns: z.array(z.string().max(120).nullable()).max(200),
 })
+
+const duplicatesSchema = z.object({
+  /** Cleaned, valid rows from the import preview. */
+  rows: z
+    .array(
+      z.object({
+        line: z.number().int().min(1).max(10_000_000),
+        firstName: z.string().max(FIELD_LIMITS.firstName),
+        lastName: z.string().max(FIELD_LIMITS.lastName),
+        phone: z.string().max(FIELD_LIMITS.phone).nullable(),
+        company: z.string().max(FIELD_LIMITS.company).nullable(),
+      })
+    )
+    .max(MAX_IMPORT_ROWS, "Import up to 10,000 rows at a time."),
+})
+
+type DuplicateMatchRow = {
+  line: number
+  phone_first: string | null
+  phone_last: string | null
+  phone_company: string | null
+  name_first: string | null
+  name_last: string | null
+  name_company: string | null
+}
 
 export type ImportResult = {
   imported: number
@@ -168,6 +196,105 @@ export async function importContacts(raw: unknown): Promise<ActionResult<ImportR
         skipped: errors.length,
         errors: errors.slice(0, MAX_REPORTED_ERRORS),
       }
+    }
+  )
+}
+
+function contactLabel(first: string, last: string, company: string | null): string {
+  const name = `${first} ${last}`.trim()
+  return company ? `${name} (${company})` : name
+}
+
+/**
+ * Flags import rows that look like contacts already in the workspace: same
+ * phone (last 10 digits), or a near-identical name at the same company. One
+ * flag per line, a phone match beating a name match, labelled with the
+ * earliest-created matching contact. Duplicates within the file itself are
+ * found in the browser (`flagFileDuplicates`).
+ */
+export async function findImportDuplicatesAction(raw: unknown): Promise<ActionResult<DuplicateFlag[]>> {
+  return runTenantAction(
+    { schema: duplicatesSchema, raw, permission: "records.import" },
+    async (input, ctx) => {
+      if (input.rows.length === 0) return []
+      const flags: DuplicateFlag[] = []
+      const flagged = new Set<number>()
+
+      await ctx.db(async (tx) => {
+        for (const part of chunk(input.rows, LOOKUP_CHUNK)) {
+          const lines = part.map((row) => row.line)
+          const phoneKeys = part.map((row) => phoneMatchKey(row.phone))
+          const names = part.map((row) => `${row.firstName} ${row.lastName}`.trim())
+          const companyNames = part.map((row) => row.company?.trim() || null)
+
+          // RLS scope is deliberate: this runs as the user, so a rep with "own"
+          // visibility is only warned about contacts they can see. Naming
+          // contacts they cannot open would leak data.
+          // Every user value is a bound parameter (arrays bound whole via
+          // sql.param). The phone expression must stay identical to
+          // contacts_tenant_phone_key_idx (migration 0006) for the index to be
+          // used; `%` lets contacts_full_name_trgm_idx narrow candidates before
+          // the stricter similarity() check.
+          const result = await tx.execute(sql`
+            select r.line,
+              p.first_name as phone_first, p.last_name as phone_last, p.company as phone_company,
+              n.first_name as name_first, n.last_name as name_last, n.company as name_company
+            from unnest(
+              ${sql.param(lines)}::int[],
+              ${sql.param(phoneKeys)}::text[],
+              ${sql.param(names)}::text[],
+              ${sql.param(companyNames)}::text[]
+            ) as r(line, phone_key, full_name, company)
+            left join lateral (
+              select c.first_name, c.last_name, co.name as company
+              from contacts c
+              left join companies co on co.id = c.company_id
+              where r.phone_key is not null
+                and c.tenant_id = ${ctx.tenant.id}
+                and right(regexp_replace(coalesce(c.phone, ''), '\\D', '', 'g'), 10) = r.phone_key
+              order by c.created_at, c.id
+              limit 1
+            ) p on true
+            left join lateral (
+              select c.first_name, c.last_name, co.name as company
+              from contacts c
+              join companies co on co.id = c.company_id
+              where r.company is not null
+                and r.full_name <> ''
+                and c.tenant_id = ${ctx.tenant.id}
+                and co.tenant_id = ${ctx.tenant.id}
+                and lower(co.name) = lower(r.company)
+                and lower(c.first_name || ' ' || c.last_name) % lower(r.full_name)
+                and similarity(lower(c.first_name || ' ' || c.last_name), lower(r.full_name)) >= 0.8
+              order by c.created_at, c.id
+              limit 1
+            ) n on true
+            where p.first_name is not null or n.first_name is not null
+          `)
+
+          for (const row of result.rows as DuplicateMatchRow[]) {
+            const line = Number(row.line)
+            if (flagged.has(line)) continue
+            flagged.add(line)
+            if (row.phone_first !== null) {
+              flags.push({
+                line,
+                reason: "phone",
+                match: contactLabel(row.phone_first, row.phone_last ?? "", row.phone_company),
+              })
+            } else if (row.name_first !== null) {
+              flags.push({
+                line,
+                reason: "name",
+                match: contactLabel(row.name_first, row.name_last ?? "", row.name_company),
+              })
+            }
+          }
+        }
+      })
+
+      flags.sort((a, b) => a.line - b.line)
+      return flags
     }
   )
 }

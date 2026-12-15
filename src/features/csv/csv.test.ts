@@ -7,6 +7,7 @@ import {
   checkImportSize,
   csvCell,
   csvRow,
+  flagFileDuplicates,
   importTargets,
   mappingProblems,
   mappingSample,
@@ -16,6 +17,7 @@ import {
   normalizePhone,
   phoneMatchKey,
   validateImportRows,
+  type ImportRecord,
 } from "./csv"
 
 const defs: CustomFieldDef[] = [
@@ -331,5 +333,33 @@ describe("mappingSample", () => {
     expect(s.rows).toHaveLength(5)
     expect(s.rows[0][0]).toHaveLength(100)
     expect(s.unmapped).toEqual([2])
+  })
+})
+
+describe("flagFileDuplicates", () => {
+  function record(line: number, phone: string | null): ImportRecord {
+    return { line, firstName: "A", lastName: "B", email: null, phone, company: null, customFields: {}, original: {} }
+  }
+
+  it("flags a later row whose phone matches an earlier row", () => {
+    const rows = [
+      record(2, normalizePhone("+919876543210", "IN")),
+      record(3, "+14155550100"),
+      record(5, normalizePhone("98765 43210", "IN")),
+    ]
+    expect(flagFileDuplicates(rows)).toEqual([{ line: 5, reason: "phone", match: "row 2" }])
+  })
+
+  it("flags every repeat against the first row, not the previous repeat", () => {
+    const rows = [record(2, "9876543210"), record(3, "98765-43210"), record(4, "+91 98765 43210")]
+    expect(flagFileDuplicates(rows)).toEqual([
+      { line: 3, reason: "phone", match: "row 2" },
+      { line: 4, reason: "phone", match: "row 2" },
+    ])
+  })
+
+  it("never flags rows with null or short phones", () => {
+    const rows = [record(2, null), record(3, null), record(4, "12345"), record(5, "12345")]
+    expect(flagFileDuplicates(rows)).toEqual([])
   })
 })
