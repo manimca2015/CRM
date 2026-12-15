@@ -9,6 +9,8 @@ import {
   csvRow,
   importTargets,
   mappingProblems,
+  mappingSample,
+  mergeSuggestedMapping,
   neutralizeFormula,
   normalizeName,
   normalizePhone,
@@ -266,5 +268,68 @@ describe("cleaning", () => {
     expect(errors).toEqual([])
     expect(valid[0].phone).toBe("9.19876E+11")
     expect(valid[0].original.phone).toBeUndefined()
+  })
+})
+
+describe("mergeSuggestedMapping", () => {
+  const targets = importTargets(defs)
+
+  it("never changes a rule-mapped column", () => {
+    const r = mergeSuggestedMapping(["email", null], [{ column: 0, target: "phone", confidence: "high" }], targets)
+    expect(r.columns).toEqual(["email", null])
+    expect(r.suggested.size).toBe(0)
+  })
+
+  it("drops unknown targets, null targets and out-of-range columns", () => {
+    const r = mergeSuggestedMapping(
+      [null, null],
+      [
+        { column: 0, target: "bogus", confidence: "high" },
+        { column: 1, target: null, confidence: "high" },
+        { column: 5, target: "phone", confidence: "high" },
+        { column: -1, target: "phone", confidence: "high" },
+      ],
+      targets,
+    )
+    expect(r.columns).toEqual([null, null])
+    expect(r.suggested.size).toBe(0)
+  })
+
+  it("keeps only the lowest column for a duplicated target", () => {
+    const r = mergeSuggestedMapping(
+      [null, null],
+      [
+        { column: 1, target: "phone", confidence: "low" },
+        { column: 0, target: "phone", confidence: "high" },
+      ],
+      targets,
+    )
+    expect(r.columns).toEqual(["phone", null])
+  })
+
+  it("drops a suggestion for a target the rules already used", () => {
+    const r = mergeSuggestedMapping(["email", null], [{ column: 1, target: "email", confidence: "high" }], targets)
+    expect(r.columns).toEqual(["email", null])
+  })
+
+  it("reports only filled columns with their confidence", () => {
+    const r = mergeSuggestedMapping(
+      ["email", null, null],
+      [{ column: 2, target: "phone", confidence: "low" }],
+      targets,
+    )
+    expect(r.columns).toEqual(["email", null, "phone"])
+    expect([...r.suggested]).toEqual([[2, "low"]])
+  })
+})
+
+describe("mappingSample", () => {
+  it("caps rows at 5 and cells at 100 chars, excludes blank headers from unmapped", () => {
+    const rows = Array.from({ length: 8 }, () => ["x".repeat(300), "b", "c"])
+    const s = mappingSample(["A", "  ", "C"], rows, ["email", null, null])
+    expect(s.headers).toEqual(["A", "  ", "C"])
+    expect(s.rows).toHaveLength(5)
+    expect(s.rows[0][0]).toHaveLength(100)
+    expect(s.unmapped).toEqual([2])
   })
 })

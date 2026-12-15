@@ -106,6 +106,51 @@ export function mappingProblems(columns: Array<string | null>, targets: ImportTa
   return null
 }
 
+export type MappingSuggestion = { column: number; target: string | null; confidence: "high" | "low" }
+
+/**
+ * Folds AI suggestions into the rule-based mapping. Suggestions are untrusted:
+ * rule-mapped columns are never changed, only known target keys are accepted,
+ * and each target is used at most once (lowest column index wins).
+ */
+export function mergeSuggestedMapping(
+  ruleColumns: Array<string | null>,
+  suggestions: MappingSuggestion[],
+  targets: ImportTarget[],
+): { columns: Array<string | null>; suggested: Map<number, "high" | "low"> } {
+  const known = new Set(targets.map((target) => target.key))
+  const columns = [...ruleColumns]
+  const used = new Set(ruleColumns.filter((c): c is string => c !== null))
+  const suggested = new Map<number, "high" | "low">()
+
+  const ordered = [...suggestions].sort((a, b) => a.column - b.column)
+  for (const { column, target, confidence } of ordered) {
+    if (target === null || !known.has(target) || used.has(target)) continue
+    if (!Number.isInteger(column) || column < 0 || column >= ruleColumns.length) continue
+    if (ruleColumns[column] !== null || suggested.has(column)) continue
+    columns[column] = target
+    used.add(target)
+    suggested.set(column, confidence)
+  }
+  return { columns, suggested }
+}
+
+const SAMPLE_ROWS = 5
+const SAMPLE_CELL_CHARS = 100
+
+/** The minimal data worth sending for AI column mapping. */
+export function mappingSample(
+  headers: string[],
+  rows: string[][],
+  ruleColumns: Array<string | null>,
+): { headers: string[]; rows: string[][]; unmapped: number[] } {
+  return {
+    headers,
+    rows: rows.slice(0, SAMPLE_ROWS).map((row) => row.map((cell) => cell.slice(0, SAMPLE_CELL_CHARS))),
+    unmapped: headers.flatMap((header, i) => (ruleColumns[i] === null && header.trim() !== "" ? [i] : [])),
+  }
+}
+
 export function checkImportSize(file: { bytes: number; rows: number }): string | null {
   if (file.bytes > MAX_IMPORT_BYTES) {
     return "That file is larger than 5 MB. Split it into smaller files and import them one at a time."
