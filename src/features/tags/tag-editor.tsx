@@ -8,9 +8,9 @@ import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useAction } from "@/features/settings/use-action"
 import { addContactTag, removeContactTag } from "./actions"
-import { findTagByName, normalizeTagName, TAG_LIMITS, type Tag } from "./tags"
+import { TAG_LIMITS, tagPickerChoices, type Tag } from "./tags"
 
-const MAX_OPTIONS = 50
+const CREATE = "__create__"
 
 const byName = (a: Tag, b: Tag) => a.name.localeCompare(b.name)
 
@@ -45,18 +45,21 @@ export function TagEditor({
   const busy = pendingKey !== null
   const full = current.length >= TAG_LIMITS.perContact
 
-  const onContact = new Set(current.map((tag) => tag.id))
-  const needle = normalizeTagName(query).toLowerCase()
-  const options = known
-    .filter((tag) => !onContact.has(tag.id) && tag.name.toLowerCase().includes(needle))
-    .slice(0, MAX_OPTIONS)
-  const name = normalizeTagName(query)
-  const canCreate = name.length > 0 && !findTagByName(known, name)
+  const choices = tagPickerChoices(known, new Set(current.map((tag) => tag.id)), query)
+  const options = choices.options
+  const name = choices.create ?? ""
+  const canCreate = choices.create !== null
+  // The highlighted item is what Enter picks. Typing resets it to the first
+  // choice: "Create" unless the text exactly names an existing tag. Arrow keys
+  // move it as usual.
+  const firstChoice = canCreate ? CREATE : (options[0]?.id ?? "")
+  const [picked, setPicked] = useState<string | null>(null)
 
   function added(tag: Tag) {
     setCurrent((list) => (list.some((t) => t.id === tag.id) ? list : [...list, tag].sort(byName)))
     setKnown((list) => (list.some((t) => t.id === tag.id) ? list : [...list, tag].sort(byName)))
     setQuery("")
+    setPicked(null)
     setOpen(false)
   }
 
@@ -102,6 +105,7 @@ export function TagEditor({
           open={open}
           onOpenChange={(next) => {
             setOpen(next)
+            setPicked(null)
             if (!next) setQuery("")
             else clearErrors()
           }}
@@ -120,11 +124,17 @@ export function TagEditor({
             }
           />
           <PopoverContent align="start" className="w-64 p-0">
-            <Command shouldFilter={false} label="Add a tag">
+            <Command
+              shouldFilter={false}
+              label="Add a tag"
+              value={picked ?? firstChoice}
+              onValueChange={setPicked}
+            >
               <CommandInput
                 value={query}
                 onValueChange={(value) => {
                   setQuery(value)
+                  setPicked(null)
                   if (error) clearErrors()
                 }}
                 placeholder="Search or create a tag"
@@ -136,6 +146,20 @@ export function TagEditor({
                   <p className="px-2 py-4 text-center text-sm text-muted-foreground">
                     {known.length === 0 ? "Type a name to create a tag." : "No other tags match."}
                   </p>
+                )}
+                {/* First, so it is highlighted (and Enter creates) unless the text names an existing tag. */}
+                {canCreate && (
+                  <CommandGroup>
+                    <CommandItem
+                      value={CREATE}
+                      disabled={busy}
+                      onSelect={() => add({ name })}
+                      className="min-h-11 md:min-h-8"
+                    >
+                      <Plus />
+                      <span className="truncate">Create “{name}”</span>
+                    </CommandItem>
+                  </CommandGroup>
                 )}
                 {options.length > 0 && (
                   <CommandGroup heading="Tags">
@@ -150,19 +174,6 @@ export function TagEditor({
                         <span className="truncate">{tag.name}</span>
                       </CommandItem>
                     ))}
-                  </CommandGroup>
-                )}
-                {canCreate && (
-                  <CommandGroup>
-                    <CommandItem
-                      value="__create__"
-                      disabled={busy}
-                      onSelect={() => add({ name })}
-                      className="min-h-11 md:min-h-8"
-                    >
-                      <Plus />
-                      <span className="truncate">Create “{name}”</span>
-                    </CommandItem>
                   </CommandGroup>
                 )}
               </CommandList>
