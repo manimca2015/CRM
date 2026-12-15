@@ -10,6 +10,9 @@ import {
   importTargets,
   mappingProblems,
   neutralizeFormula,
+  normalizeName,
+  normalizePhone,
+  phoneMatchKey,
   validateImportRows,
 } from "./csv"
 
@@ -139,9 +142,10 @@ describe("validateImportRows", () => {
         firstName: "Ava",
         lastName: "Chen",
         email: "ava.chen@acme.com",
-        phone: "+1 415 555 0100",
+        phone: "+14155550100",
         company: "Acme",
         customFields: { lead_source: "Web" },
+        original: { phone: "+1 415 555 0100" },
       },
     ])
   })
@@ -214,5 +218,53 @@ describe("validateImportRows", () => {
     })
     expect(valid).toEqual([])
     expect(errors).toHaveLength(2)
+  })
+})
+
+describe("cleaning", () => {
+  it("normalizes names", () => {
+    expect(normalizeName("RAVI KUMAR")).toBe("Ravi Kumar")
+    expect(normalizeName("ravi   kumar")).toBe("Ravi Kumar")
+    expect(normalizeName("MARY-JANE O'NEIL")).toBe("Mary-Jane O'Neil")
+    expect(normalizeName("McDonald")).toBe("McDonald")
+    expect(normalizeName("DeSouza")).toBe("DeSouza")
+  })
+
+  it("normalizes phones to E.164 when valid", () => {
+    expect(normalizePhone("98765 43210", "IN")).toBe("+919876543210")
+    expect(normalizePhone("+91-98765-43210", "IN")).toBe("+919876543210")
+    expect(normalizePhone("044 2345 6789", "IN")).toBe("+914423456789")
+    expect(normalizePhone("+1 415 555 0100", "IN")).toBe("+14155550100")
+    expect(normalizePhone("9.19876E+11", "IN")).toBe("9.19876E+11")
+    expect(normalizePhone("  call later ", "IN")).toBe("call later")
+  })
+
+  it("builds a phone match key", () => {
+    expect(phoneMatchKey("+919876543210")).toBe("9876543210")
+    expect(phoneMatchKey("98765-43210")).toBe("9876543210")
+    expect(phoneMatchKey("12345")).toBeNull()
+    expect(phoneMatchKey(null)).toBeNull()
+  })
+
+  it("cleans rows and records originals", () => {
+    const { valid, errors } = validateImportRows({
+      columns: ["fullName", "phone"],
+      rows: [["RAVI KUMAR", "98765 43210"]],
+      defs: [],
+    })
+    expect(errors).toEqual([])
+    expect(valid[0]).toMatchObject({ firstName: "Ravi", lastName: "Kumar", phone: "+919876543210" })
+    expect(valid[0].original).toEqual({ firstName: "RAVI", lastName: "KUMAR", phone: "98765 43210" })
+  })
+
+  it("leaves scientific-notation phones unchanged without error", () => {
+    const { valid, errors } = validateImportRows({
+      columns: ["firstName", "phone"],
+      rows: [["Ravi", "9.19876E+11"]],
+      defs: [],
+    })
+    expect(errors).toEqual([])
+    expect(valid[0].phone).toBe("9.19876E+11")
+    expect(valid[0].original.phone).toBeUndefined()
   })
 })

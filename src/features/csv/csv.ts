@@ -1,4 +1,5 @@
 import type { CustomFieldDef } from "@/db/schema"
+import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js"
 import { coerceCustomFields, type CustomFieldValues } from "@/features/contacts/custom-fields"
 
 // CSV import/export logic for contacts. Pure (no database, no DOM), so the
@@ -127,6 +128,8 @@ export type ImportRecord = {
   phone: string | null
   company: string | null
   customFields: CustomFieldValues
+  /** Pre-cleaning value, present only for fields that cleaning changed. */
+  original: { firstName?: string; lastName?: string; phone?: string }
 }
 
 export type RowError = { line: number; message: string }
@@ -140,6 +143,34 @@ function cleanCell(value: unknown): string {
 }
 
 /**
+ * Tidies a person's name: collapses whitespace and, when the whole value is all
+ * upper or all lower case, capitalises each word. Mixed case (McDonald) is kept.
+ */
+export function normalizeName(value: string): string {
+  const text = value.trim().replace(/\s+/g, " ")
+  if (text !== text.toUpperCase() && text !== text.toLowerCase()) return text
+  return text.toLowerCase().replace(/(^|[ \-'])(\p{L})/gu, (_, sep: string, letter: string) => sep + letter.toUpperCase())
+}
+
+/** E.164 when the number is valid for the country (or carries its own +code); otherwise the trimmed input. */
+export function normalizePhone(value: string, defaultCountry: string): string {
+  const text = value.trim()
+  if (!text) return text
+  try {
+    const parsed = parsePhoneNumberFromString(text, defaultCountry as CountryCode)
+    return parsed?.isValid() ? parsed.number : text
+  } catch {
+    return text
+  }
+}
+
+/** Last 10 digits of a phone, for matching the same number written differently. Null under 7 digits. */
+export function phoneMatchKey(value: string | null): string | null {
+  const digits = (value ?? "").replace(/\D/g, "")
+  return digits.length < 7 ? null : digits.slice(-10)
+}
+
+/**
  * Checks every row against the column mapping. Invalid rows are reported with
  * their line number and left out of `valid`; nothing is truncated or guessed.
  * A repeated email keeps its first row and rejects the later ones.
@@ -150,8 +181,10 @@ export function validateImportRows(input: {
   /** Source line for each row. Defaults to row index + 2 (after the header). */
   lines?: number[]
   defs: CustomFieldDef[]
+  /** Country assumed for phone numbers without a + code. Defaults to "IN". */
+  defaultCountry?: string
 }): { valid: ImportRecord[]; errors: RowError[] } {
-  const { columns, rows, lines, defs } = input
+  const { columns, rows, lines, defs, defaultCountry = "IN" } = input
   const valid: ImportRecord[] = []
   const errors: RowError[] = []
   const emailLines = new Map<string, number>()
@@ -182,8 +215,17 @@ export function validateImportRows(input: {
       if (!firstName) firstName = first
       if (!lastName) lastName = rest.join(" ")
     }
+    const original: ImportRecord["original"] = {}
+    const cleanedFirst = normalizeName(firstName)
+    if (cleanedFirst !== firstName) original.firstName = firstName
+    firstName = cleanedFirst
+    const cleanedLast = normalizeName(lastName)
+    if (cleanedLast !== lastName) original.lastName = lastName
+    lastName = cleanedLast
     const email = (cells.email ?? "").toLowerCase()
-    const phone = cells.phone ?? ""
+    const rawPhone = cells.phone ?? ""
+    const phone = normalizePhone(rawPhone, defaultCountry)
+    if (phone !== rawPhone) original.phone = rawPhone
     const company = cells.company ?? ""
 
     const problems: string[] = []
@@ -220,6 +262,7 @@ export function validateImportRows(input: {
       phone: phone || null,
       company: company || null,
       customFields: coerced.values,
+      original,
     })
   })
 
