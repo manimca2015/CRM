@@ -4,6 +4,9 @@
 import type { CustomFieldDef } from "@/db/schema"
 import { DUPLICATE_LIMITS, type DupContact, type DuplicatePair, type DuplicateReason, type DuplicateSkips } from "./duplicates"
 import type { CoreMergeField, MergeContact, MergeField } from "./merge"
+import { findTagByName, type Tag } from "@/features/tags/tags"
+import { INDUSTRY_LIMITS, type IndustrySuggestion } from "./industry-suggest"
+import type { TagSuggestion } from "./tag-suggest"
 
 export const DATA_QUALITY_TABS = ["duplicates", "tags", "industries"] as const
 export type DataQualityTab = (typeof DATA_QUALITY_TABS)[number]
@@ -117,4 +120,86 @@ export type MergeCountsCopy = { activities: number; deals: number; attachments: 
 
 export function mergeConfirmCopy(counts: MergeCountsCopy, deletedName: string): string {
   return `${counts.activities} activities, ${counts.deals} deals, ${counts.attachments} attachments, ${counts.tags} tags will move. ${deletedName} will be deleted. This can't be undone.`
+}
+
+export type TagResults = Record<string, TagSuggestion[] | "no-info">
+
+/**
+ * After `tag` was added to `contactId` from `suggestion`: that chip goes, and
+ * other contacts' "new" chips with the same name now point at the tag.
+ */
+export function acceptTagSuggestion(
+  results: TagResults,
+  contactId: string,
+  suggestion: TagSuggestion,
+  tag: Tag,
+): TagResults {
+  const next: TagResults = {}
+  for (const [id, list] of Object.entries(results)) {
+    if (list === "no-info") {
+      next[id] = list
+    } else if (id === contactId) {
+      next[id] = list.filter((item) => item !== suggestion && item.name !== suggestion.name)
+    } else {
+      next[id] = list.map((item) =>
+        item.tagId === null && findTagByName([tag], item.name) ? { ...item, name: tag.name, tagId: tag.id } : item,
+      )
+    }
+  }
+  return next
+}
+
+/** What a contact's row says when it has no chips to show; null when it has chips or no result yet. */
+export function tagRowNote(result: TagSuggestion[] | "no-info" | undefined, added: number): string | null {
+  if (result === undefined) return null
+  if (result === "no-info") return "Not enough information"
+  if (result.length > 0) return null
+  return added > 0 ? "Tags added." : "No tag suggestions."
+}
+
+export type IndustryRow = {
+  id: string
+  name: string
+  domain: string | null
+  industry: string
+  checked: boolean
+  /** Claude's confidence for the prefilled text; null when nothing was suggested. */
+  confidence: "high" | "low" | null
+}
+
+/** Review rows before any suggestion: empty and unticked. */
+export function industryRows(companies: Array<{ id: string; name: string; domain: string | null }>): IndustryRow[] {
+  return companies.map(({ id, name, domain }) => ({ id, name, domain, industry: "", checked: false, confidence: null }))
+}
+
+/**
+ * Prefills rows that got a suggestion, ticked only when Claude is confident.
+ * Rows without one keep what the person typed.
+ */
+export function applyIndustrySuggestions(rows: IndustryRow[], suggestions: IndustrySuggestion[]): IndustryRow[] {
+  const byId = new Map(suggestions.map((s) => [s.companyId, s]))
+  return rows.map((row) => {
+    const suggestion = byId.get(row.id)
+    if (!suggestion) return row
+    return { ...row, industry: suggestion.industry, checked: suggestion.confidence === "high", confidence: suggestion.confidence }
+  })
+}
+
+/** Same rule as the server: 1–60 characters after trimming. */
+export function industryError(raw: string): string | null {
+  const value = raw.trim()
+  if (!value) return "Enter an industry."
+  if (value.length > INDUSTRY_LIMITS.maxChars) return `Use ${INDUSTRY_LIMITS.maxChars} characters or fewer.`
+  return null
+}
+
+/** Ticked rows with a valid industry, ready for `setCompanyIndustries`. */
+export function selectedIndustryItems(rows: IndustryRow[]): Array<{ companyId: string; industry: string }> {
+  return rows
+    .filter((row) => row.checked && industryError(row.industry) === null)
+    .map((row) => ({ companyId: row.id, industry: row.industry.trim() }))
+}
+
+export function savedIndustriesCopy(count: number): string {
+  return `Saved ${count} ${count === 1 ? "industry" : "industries"}.`
 }

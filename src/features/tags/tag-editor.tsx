@@ -10,6 +10,7 @@ import { suggestContactTags } from "@/features/data-quality/actions"
 import type { TagSuggestion } from "@/features/data-quality/tag-suggest"
 import { useAction } from "@/features/settings/use-action"
 import { addContactTag, removeContactTag } from "./actions"
+import { SuggestionChip } from "./suggestion-chip"
 import { findTagByName, TAG_LIMITS, tagPickerChoices, type Tag } from "./tags"
 
 const CREATE = "__create__"
@@ -250,29 +251,13 @@ export function TagEditor({
           <p className="text-xs text-muted-foreground">Suggested tags. Add the ones that fit.</p>
           <ul className="space-y-1">
             {shown.map((s) => (
-              <li key={s.name} className="flex items-start gap-2 text-sm">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 shrink-0 md:h-7"
-                  disabled={busy || full}
-                  onClick={() => addSuggestion(s)}
-                  aria-label={`Add tag ${s.name}${s.tagId ? "" : " (new)"}`}
-                >
-                  {pendingKey === `suggest-add:${s.name}` ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <Plus />
-                  )}
-                  <span className="max-w-40 truncate">{s.name}</span>
-                  {!s.tagId && (
-                    <Badge variant="outline" className="ml-0.5 h-4 px-1 text-[10px]">
-                      new
-                    </Badge>
-                  )}
-                </Button>
-                <span className="pt-2 text-xs text-muted-foreground md:pt-1">{s.reason}</span>
-              </li>
+              <SuggestionChip
+                key={s.name}
+                suggestion={s}
+                pending={pendingKey === `suggest-add:${s.name}`}
+                disabled={busy || full}
+                onAdd={() => addSuggestion(s)}
+              />
             ))}
           </ul>
         </div>

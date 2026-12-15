@@ -1,6 +1,6 @@
 "use server"
 
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm"
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, ne, notExists, notInArray, or, sql, type SQL } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { activities, attachments, companies, contacts, contactTags, deals, duplicateDismissals, tags } from "@/db/schema"
@@ -166,6 +166,42 @@ export async function suggestContactTags(raw: {
     }
     return { results, aiFailed: false }
   })
+}
+
+/** Up to 20 visible contacts with no tags, newest first. */
+export async function listUntaggedContacts(): Promise<
+  ActionResult<Array<{ id: string; name: string; companyName: string | null }>>
+> {
+  return runTenantAction(
+    { schema: z.undefined(), raw: undefined, permission: "records.cleanup" },
+    async (_input, ctx) => {
+      const rows = await guardDb("untagged", "Couldn't load contacts. Try again.", () =>
+        ctx.db((tx) =>
+          tx
+            .select({
+              id: contacts.id,
+              firstName: contacts.firstName,
+              lastName: contacts.lastName,
+              companyName: companies.name,
+            })
+            .from(contacts)
+            .leftJoin(companies, eq(companies.id, contacts.companyId))
+            .where(
+              notExists(
+                tx.select({ one: sql`1` }).from(contactTags).where(eq(contactTags.contactId, contacts.id)),
+              ),
+            )
+            .orderBy(desc(contacts.createdAt), desc(contacts.id))
+            .limit(TAG_SUGGEST_LIMITS.contactsPerCall),
+        ),
+      )
+      return rows.map((row) => ({
+        id: row.id,
+        name: `${row.firstName} ${row.lastName}`.trim(),
+        companyName: row.companyName,
+      }))
+    },
+  )
 }
 
 const noIndustry = or(isNull(companies.industry), sql`btrim(${companies.industry}) = ''`)

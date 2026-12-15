@@ -12,6 +12,13 @@ import {
   removePairsWith,
   skippedNotes,
   toDate,
+  acceptTagSuggestion,
+  tagRowNote,
+  industryRows,
+  applyIndustrySuggestions,
+  industryError,
+  selectedIndustryItems,
+  savedIndustriesCopy,
 } from "./view-logic"
 
 const A = "00000000-0000-4000-8000-00000000000a"
@@ -156,5 +163,81 @@ describe("mergeConfirmCopy", () => {
     expect(mergeConfirmCopy({ activities: 3, deals: 1, attachments: 0, tags: 2 }, "Ann Lee")).toBe(
       "3 activities, 1 deals, 0 attachments, 2 tags will move. Ann Lee will be deleted. This can't be undone.",
     )
+  })
+})
+
+describe("acceptTagSuggestion", () => {
+  const vip = { name: "VIP", tagId: null, reason: "big" }
+  const lead = { name: "Lead", tagId: "t-lead", reason: "new" }
+  it("removes the added chip from that contact only", () => {
+    const results = { [A]: [vip, lead], [B]: [lead] }
+    const next = acceptTagSuggestion({ ...results }, A, lead, { id: "t-lead", name: "Lead" })
+    expect(next[A]).toEqual([vip])
+    expect(next[B]).toEqual([lead])
+  })
+  it("maps the same new name on other contacts to the created tag", () => {
+    const next = acceptTagSuggestion(
+      { [A]: [vip], [B]: [{ name: " vip ", tagId: null, reason: "r" }], [C]: "no-info" },
+      A,
+      vip,
+      { id: "t-vip", name: "VIP" },
+    )
+    expect(next[A]).toEqual([])
+    expect(next[B]).toEqual([{ name: "VIP", tagId: "t-vip", reason: "r" }])
+    expect(next[C]).toBe("no-info")
+  })
+})
+
+describe("tagRowNote", () => {
+  it("explains empty rows", () => {
+    expect(tagRowNote(undefined, 0)).toBeNull()
+    expect(tagRowNote("no-info", 0)).toBe("Not enough information")
+    expect(tagRowNote([], 0)).toBe("No tag suggestions.")
+    expect(tagRowNote([], 2)).toBe("Tags added.")
+    expect(tagRowNote([{ name: "x", tagId: null, reason: "" }], 1)).toBeNull()
+  })
+})
+
+describe("industry review", () => {
+  const companies = [
+    { id: A, name: "Acme", domain: "acme.com" },
+    { id: B, name: "Bolt", domain: null },
+    { id: C, name: "Cog", domain: "cog.io" },
+  ]
+  it("starts empty and unticked", () => {
+    expect(industryRows(companies.slice(0, 1))).toEqual([
+      { id: A, name: "Acme", domain: "acme.com", industry: "", checked: false, confidence: null },
+    ])
+  })
+  it("prefills suggestions and ticks only high confidence", () => {
+    const rows = industryRows(companies).map((row) => (row.id === C ? { ...row, industry: "Typed" } : row))
+    expect(
+      applyIndustrySuggestions(rows, [
+        { companyId: A, industry: "Software", confidence: "high" },
+        { companyId: B, industry: "Retail", confidence: "low" },
+      ]),
+    ).toEqual([
+      { id: A, name: "Acme", domain: "acme.com", industry: "Software", checked: true, confidence: "high" },
+      { id: B, name: "Bolt", domain: null, industry: "Retail", checked: false, confidence: "low" },
+      { id: C, name: "Cog", domain: "cog.io", industry: "Typed", checked: false, confidence: null },
+    ])
+  })
+  it("validates 1–60 characters after trimming", () => {
+    expect(industryError("  ")).toBe("Enter an industry.")
+    expect(industryError("x".repeat(61))).toBe("Use 60 characters or fewer.")
+    expect(industryError(` ${"x".repeat(60)} `)).toBeNull()
+  })
+  it("sends ticked rows with valid trimmed text", () => {
+    const rows = [
+      { id: A, name: "Acme", domain: null, industry: " Software ", checked: true, confidence: null },
+      { id: B, name: "Bolt", domain: null, industry: "Retail", checked: false, confidence: null },
+      { id: C, name: "Cog", domain: null, industry: "  ", checked: true, confidence: null },
+    ]
+    expect(selectedIndustryItems(rows)).toEqual([{ companyId: A, industry: "Software" }])
+  })
+  it("pluralises the saved note", () => {
+    expect(savedIndustriesCopy(1)).toBe("Saved 1 industry.")
+    expect(savedIndustriesCopy(3)).toBe("Saved 3 industries.")
+    expect(savedIndustriesCopy(0)).toBe("Saved 0 industries.")
   })
 })

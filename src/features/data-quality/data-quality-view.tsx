@@ -7,6 +7,8 @@ import { requirePermission } from "@/lib/context"
 import { can } from "@/lib/permissions"
 import { cn } from "@/lib/utils"
 import { DuplicatesTab } from "./duplicates-tab"
+import { IndustriesTab } from "./industries-tab"
+import { TagsTab } from "./tags-tab"
 import {
   DATA_QUALITY_TAB_LABELS,
   DATA_QUALITY_TABS,
@@ -26,9 +28,10 @@ export async function DataQualityView({ searchParams }: { searchParams: DataQual
     // Owner names for the merge dialog; only members who can merge open it.
     const members = can(ctx.role, "records.merge") && ctx.scope === "all" ? await listMemberOptions(ctx) : []
     panel = <DuplicatesTab members={members.map(({ id, name }) => ({ id, name }))} />
+  } else if (tab === "tags") {
+    panel = <TagsTab />
   } else {
-    // Task 10 fills these tabs.
-    panel = <ComingSoon />
+    panel = <IndustriesTab />
   }
 
   return (
@@ -41,10 +44,6 @@ export async function DataQualityView({ searchParams }: { searchParams: DataQual
       <section aria-label={DATA_QUALITY_TAB_LABELS[tab]}>{panel}</section>
     </>
   )
-}
-
-function ComingSoon() {
-  return <p className="rounded-xl border border-dashed px-6 py-14 text-center text-sm text-muted-foreground">Coming soon</p>
 }
 
 /** Tabs as plain links, so the tab lives in the URL (`?tab=`). */
