@@ -4,6 +4,7 @@ import {
   KanbanSquare,
   LayoutDashboard,
   Settings,
+  Sparkles,
   UsersRound,
   type LucideIcon,
 } from "lucide-react"
@@ -23,5 +24,6 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/companies", label: "Companies", icon: Building2 },
   { href: "/deals", label: "Deals", icon: KanbanSquare },
   { href: "/tasks", label: "Tasks", icon: CheckSquare },
+  { href: "/data-quality", label: "Data quality", icon: Sparkles, permission: "records.cleanup" },
   { href: "/settings", label: "Settings", icon: Settings, permission: "settings.manage" },
 ]
