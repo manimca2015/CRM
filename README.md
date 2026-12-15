@@ -131,3 +131,5 @@ reason; that is distance, not the app.
 3. Production: add `yourcrm.com` and the wildcard `*.yourcrm.com` to the Vercel project,
    set `NEXT_PUBLIC_ROOT_DOMAIN=yourcrm.com`, switch `DATABASE_URL` and the storage
    credentials to the production branch, and set a fresh `BETTER_AUTH_SECRET`.
+
+AI suggestion and duplicate actions can take up to ~60 s (`maxDuration = 60` on the Data quality and contact pages); plans with a lower function limit cut them off.

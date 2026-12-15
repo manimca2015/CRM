@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { useWorkspace } from "@/components/workspace-provider"
 import { useAction } from "@/features/settings/use-action"
 import { listCompaniesWithoutIndustry, setCompanyIndustries, suggestIndustries } from "./actions"
-import { AiOffNote } from "./ai-off-note"
+import { AiOffNote, type AiOffReason } from "./ai-off-note"
 import { INDUSTRY_LIMITS } from "./industry-suggest"
 import {
   applyIndustrySuggestions,
@@ -28,7 +28,7 @@ const SUGGEST_FAILED = "Couldn't get suggestions. Try again."
  * Industry review for up to 20 companies with none. Claude's suggestions only
  * prefill the rows; nothing is saved until "Save selected".
  */
-export function IndustriesTab() {
+export function IndustriesTab({ aiOffReason }: { aiOffReason: AiOffReason }) {
   const { tenant } = useWorkspace()
   const loader = useAction()
   const suggester = useAction()
@@ -37,7 +37,7 @@ export function IndustriesTab() {
   const [suggestFailed, setSuggestFailed] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
 
-  if (!tenant.aiAvailable) return <AiOffNote />
+  if (!tenant.aiAvailable) return <AiOffNote reason={aiOffReason} />
 
   const busy = loader.pending || suggester.pending || saver.pending
   const items = rows ? selectedIndustryItems(rows) : []

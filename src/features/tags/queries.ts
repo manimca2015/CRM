@@ -3,7 +3,7 @@ import "server-only"
 import { asc, count, eq, inArray } from "drizzle-orm"
 import { contactTags, tags } from "@/db/schema"
 import type { TenantContext } from "@/lib/context"
-import type { Tag } from "./tags"
+import { TAG_LIMITS, type Tag } from "./tags"
 
 export async function listTags(ctx: TenantContext): Promise<Array<Tag & { contactCount: number }>> {
   return ctx.db((tx) =>
@@ -14,6 +14,18 @@ export async function listTags(ctx: TenantContext): Promise<Array<Tag & { contac
       .where(eq(tags.tenantId, ctx.tenant.id))
       .groupBy(tags.id, tags.name)
       .orderBy(asc(tags.name))
+  )
+}
+
+/** Tag id and name for pickers and filters; no usage counts (cheap). Capped at the per-tenant tag limit. */
+export async function listTagOptions(ctx: TenantContext): Promise<Tag[]> {
+  return ctx.db((tx) =>
+    tx
+      .select({ id: tags.id, name: tags.name })
+      .from(tags)
+      .where(eq(tags.tenantId, ctx.tenant.id))
+      .orderBy(asc(tags.name))
+      .limit(TAG_LIMITS.perTenant)
   )
 }
 

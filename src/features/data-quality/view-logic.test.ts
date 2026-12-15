@@ -191,8 +191,8 @@ describe("acceptTagSuggestion", () => {
 describe("tagRowNote", () => {
   it("explains empty rows", () => {
     expect(tagRowNote(undefined, 0)).toBeNull()
-    expect(tagRowNote("no-info", 0)).toBe("Not enough information")
-    expect(tagRowNote([], 0)).toBe("No tag suggestions.")
+    expect(tagRowNote("no-info", 0)).toBe("Not enough information on this contact to suggest tags.")
+    expect(tagRowNote([], 0)).toBe("No tag suggestions for this contact.")
     expect(tagRowNote([], 2)).toBe("Tags added.")
     expect(tagRowNote([{ name: "x", tagId: null, reason: "" }], 1)).toBeNull()
   })

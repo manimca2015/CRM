@@ -152,9 +152,9 @@ export function acceptTagSuggestion(
 /** What a contact's row says when it has no chips to show; null when it has chips or no result yet. */
 export function tagRowNote(result: TagSuggestion[] | "no-info" | undefined, added: number): string | null {
   if (result === undefined) return null
-  if (result === "no-info") return "Not enough information"
+  if (result === "no-info") return "Not enough information on this contact to suggest tags."
   if (result.length > 0) return null
-  return added > 0 ? "Tags added." : "No tag suggestions."
+  return added > 0 ? "Tags added." : "No tag suggestions for this contact."
 }
 
 export type IndustryRow = {

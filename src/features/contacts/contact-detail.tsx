@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { ActivityTimeline } from "@/features/activities/timeline"
 import { Attachments } from "@/features/attachments/attachments"
 import { listCompanyOptions, listMemberOptions } from "@/features/shared/options"
-import { listTags, tagsForContacts } from "@/features/tags/queries"
+import { listTagOptions, tagsForContacts } from "@/features/tags/queries"
 import { TagEditor } from "@/features/tags/tag-editor"
 import { isAiAvailable } from "@/lib/ai"
 import { requireTenantContext } from "@/lib/context"
@@ -30,7 +30,7 @@ export async function ContactDetail({ params }: { params: Promise<{ id: string }
     listCompanyOptions(ctx),
     seesTeam ? listMemberOptions(ctx) : [],
     tagsForContacts(ctx, [contact.id]),
-    listTags(ctx),
+    listTagOptions(ctx),
   ])
   const defs = ctx.tenant.settings.customFields?.contact ?? []
 
@@ -105,7 +105,7 @@ export async function ContactDetail({ params }: { params: Promise<{ id: string }
             <TagEditor
               contactId={contact.id}
               tags={contactTags.get(contact.id) ?? []}
-              allTags={allTags.map(({ id, name }) => ({ id, name }))}
+              allTags={allTags}
               canSuggest={isAiAvailable(ctx.tenant.settings)}
             />
           </Panel>

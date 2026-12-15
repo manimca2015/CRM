@@ -7,7 +7,7 @@
 // write the other's rows even when the query itself has NO tenant filter,
 // and that a rep only reaches records they own. Exits non-zero on any leak.
 
-import { eq, sql } from "drizzle-orm"
+import { and, eq, inArray, ne, sql } from "drizzle-orm"
 import {
   companies,
   contacts,
@@ -79,6 +79,10 @@ async function main() {
     .insert(duplicateDismissals)
     .values({ tenantId: other.id, contactA: pairA, contactB: pairB })
 
+  // Rows seeded in the demo tenant for the rep-scope checks; removed in `finally`.
+  let demoTagId: string | undefined
+  let demoPair: [string, string] | undefined
+
   try {
     const asDemoOwner = { tenantId: demo.id, userId: owner.userId, scope: "all" as const }
     const asDemoRep = { tenantId: demo.id, userId: rep.userId, scope: "own" as const }
@@ -130,6 +134,14 @@ async function main() {
       await rejects(() => withTenantDb(asDemoOwner, (tx) =>
         tx.update(companies).set({ tenantId: other.id }).where(eq(companies.tenantId, demo.id)))))
 
+    check("INSERT of a contact tag for another tenant's contact is rejected",
+      await rejects(() => withTenantDb(asDemoOwner, (tx) =>
+        tx.insert(contactTags).values({ tenantId: other.id, contactId: otherContacts[1].id, tagId: otherTag.id }))))
+
+    check("INSERT of a contact tag in this tenant pointing at another tenant's contact is rejected",
+      await rejects(() => withTenantDb(asDemoOwner, (tx) =>
+        tx.insert(contactTags).values({ tenantId: demo.id, contactId: otherContacts[1].id, tagId: otherTag.id }))))
+
     // --- The app role cannot reach auth tables or drop its restrictions ---
     check("app role cannot read sessions",
       await rejects(() => withTenantDb(asDemoOwner, (tx) => tx.execute(sql`select * from sessions limit 1`))))
@@ -161,6 +173,41 @@ async function main() {
       await rejects(() => withTenantDb(asDemoRep, (tx) =>
         tx.update(deals).set({ ownerId: owner.userId }).where(eq(deals.id, repDeals[0].id)))))
 
+    // Tag and dismissal on demo contacts the rep does NOT own (seeded as the DB owner, removed in finally).
+    const foreignContacts = await db
+      .select({ id: contacts.id })
+      .from(contacts)
+      .where(and(eq(contacts.tenantId, demo.id), ne(contacts.ownerId, rep.userId)))
+      .orderBy(contacts.id)
+      .limit(2)
+    if (foreignContacts.length < 2) throw new Error("Seed needs two demo contacts the rep does not own.")
+    const [foreignTag] = await db
+      .insert(tags)
+      .values({ tenantId: demo.id, name: `rls-check-${otherUserId.slice(0, 8)}` })
+      .returning()
+    demoTagId = foreignTag.id
+    await db
+      .insert(contactTags)
+      .values({ tenantId: demo.id, contactId: foreignContacts[0].id, tagId: foreignTag.id })
+    demoPair = [foreignContacts[0].id, foreignContacts[1].id].sort() as [string, string]
+    await db
+      .insert(duplicateDismissals)
+      .values({ tenantId: demo.id, contactA: demoPair[0], contactB: demoPair[1] })
+
+    const ownerSeesTag = await withTenantDb(asDemoOwner, (tx) =>
+      tx.select().from(contactTags).where(eq(contactTags.tagId, foreignTag.id)))
+    check("control: the owner sees the seeded contact tag", ownerSeesTag.length === 1)
+    const repSeesTag = await withTenantDb(asDemoRep, (tx) =>
+      tx.select().from(contactTags).where(eq(contactTags.tagId, foreignTag.id)))
+    check("rep cannot see contact tags on contacts they do not own", repSeesTag.length === 0)
+
+    const ownerSeesDismissal = await withTenantDb(asDemoOwner, (tx) =>
+      tx.select().from(duplicateDismissals).where(eq(duplicateDismissals.contactA, demoPair![0])))
+    check("control: the owner sees the seeded duplicate dismissal", ownerSeesDismissal.length === 1)
+    const repSeesDismissal = await withTenantDb(asDemoRep, (tx) =>
+      tx.select().from(duplicateDismissals).where(eq(duplicateDismissals.contactA, demoPair![0])))
+    check("rep cannot see duplicate dismissals for contacts they do not own", repSeesDismissal.length === 0)
+
     // --- Plan-limit counters are tenant-wide even for a rep, and never cross tenants ---
     const usage = async (scope: { tenantId: string; userId: string; scope: "all" | "own" }) =>
       withTenantDb(scope, async (tx) => {
@@ -183,6 +230,12 @@ async function main() {
     })
     check("with no tenant bound, nothing is visible", unbound.length === 0)
   } finally {
+    if (demoPair) {
+      await db
+        .delete(duplicateDismissals)
+        .where(and(eq(duplicateDismissals.tenantId, demo.id), inArray(duplicateDismissals.contactA, [demoPair[0]])))
+    }
+    if (demoTagId) await db.delete(tags).where(eq(tags.id, demoTagId)) // contact_tags rows cascade
     await db.delete(tenants).where(eq(tenants.id, other.id))
     await db.delete(users).where(eq(users.id, otherUserId))
   }

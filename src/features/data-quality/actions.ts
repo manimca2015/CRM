@@ -8,7 +8,7 @@ import { logSystemActivity } from "@/features/activities/log"
 import { TAG_LIMITS, type Tag } from "@/features/tags/tags"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { aiConfigured, isAiAvailable } from "@/lib/ai"
-import { runAiCall } from "@/lib/ai-call"
+import { oneLine, runAiCall } from "@/lib/ai-call"
 import { can } from "@/lib/permissions"
 import { guardDb } from "./db-guard"
 import {
@@ -296,10 +296,12 @@ export async function setCompanyIndustries(raw: {
     const updated = await guardDb("industry-suggest", "Couldn't save industries. Try again.", () =>
       ctx.db(async (tx) => {
         let count = 0
-        for (const [id, industry] of byId) {
+        for (const [id, raw] of byId) {
+          const industry = oneLine(raw.trim())
+          if (industry === "") continue
           const rows = await tx
             .update(companies)
-            .set({ industry })
+            .set({ industry, updatedAt: new Date() })
             .where(and(eq(companies.id, id), noIndustry))
             .returning({ id: companies.id })
           count += rows.length
@@ -307,7 +309,7 @@ export async function setCompanyIndustries(raw: {
         return count
       }),
     )
-    revalidatePath("/companies")
+    revalidatePath("/companies", "layout")
     return { updated }
   })
 }

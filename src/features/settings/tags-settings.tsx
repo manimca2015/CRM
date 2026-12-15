@@ -138,7 +138,7 @@ export function TagsSettings({ tags }: { tags: TagWithCount[] }) {
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={`Delete "${deleting?.name ?? ""}"?`}
-        description={`Removes it from ${deleting?.contactCount ?? 0} contacts. This can't be undone.`}
+        description={`Removes it from ${contactsLabel(deleting?.contactCount ?? 0)}. This can't be undone.`}
         confirmLabel="Delete tag"
         pending={pending}
         onConfirm={() =>

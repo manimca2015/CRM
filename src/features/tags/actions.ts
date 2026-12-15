@@ -4,24 +4,11 @@ import { and, asc, count, eq, ne, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { contactTags, contacts, tags } from "@/db/schema"
-import { dbErrorCode } from "@/features/csv/db-error"
+import { guardDb } from "@/features/data-quality/db-guard"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { findTagByName, normalizeTagName, TAG_LIMITS, tagNameError, type Tag } from "./tags"
 
 const FAILED = "Couldn't save the tag. Try again."
-
-/** Never let raw DB errors (which can carry tag names as params) reach the generic logger. */
-async function guarded<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work()
-  } catch (err) {
-    if (err instanceof ActionError) throw err
-    // Re-throw framework control-flow errors untouched.
-    if (err instanceof Error && "digest" in err) throw err
-    console.warn("[tags] failed", { code: dbErrorCode(err) })
-    throw new ActionError(FAILED)
-  }
-}
 
 function revalidateContact(contactId: string) {
   revalidatePath("/contacts")
@@ -44,7 +31,7 @@ export async function addContactTag(raw: {
   name?: string
 }): Promise<ActionResult<Tag>> {
   return runTenantAction({ schema: addSchema, raw }, async (input, ctx) =>
-    guarded(async () => {
+    guardDb("tags", FAILED, async () => {
       let name = ""
       if (input.name !== undefined) {
         const message = tagNameError(input.name)
@@ -149,7 +136,7 @@ export async function removeContactTag(raw: {
   tagId: string
 }): Promise<ActionResult<void>> {
   return runTenantAction({ schema: removeSchema, raw }, async (input, ctx) =>
-    guarded(async () => {
+    guardDb("tags", FAILED, async () => {
       await ctx.db(async (tx) => {
         await tx
           .delete(contactTags)
@@ -166,7 +153,7 @@ export async function renameTag(raw: { tagId: string; name: string }): Promise<A
   return runTenantAction(
     { schema: renameSchema, raw, permission: "settings.manage" },
     async (input, ctx) =>
-      guarded(async () => {
+      guardDb("tags", FAILED, async () => {
         const message = tagNameError(input.name)
         if (message) throw new ActionError(message)
         const name = normalizeTagName(input.name)
@@ -201,7 +188,7 @@ export async function deleteTag(raw: { tagId: string }): Promise<ActionResult<vo
   return runTenantAction(
     { schema: deleteSchema, raw, permission: "settings.manage" },
     async (input, ctx) =>
-      guarded(async () => {
+      guardDb("tags", FAILED, async () => {
         // contact_tags rows go with it via the FK cascade.
         await ctx.db(async (tx) => {
           await tx.delete(tags).where(eq(tags.id, input.tagId))

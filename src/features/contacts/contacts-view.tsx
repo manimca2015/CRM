@@ -11,7 +11,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { listCompanyOptions, listMemberOptions } from "@/features/shared/options"
-import { listTags, tagsForContacts } from "@/features/tags/queries"
+import { listTagOptions, tagsForContacts } from "@/features/tags/queries"
 import { TagChips } from "@/features/tags/tag-chips"
 import { requireTenantContext } from "@/lib/context"
 import { formatDate, fullName } from "@/lib/format"
@@ -47,7 +47,7 @@ export async function ContactsView({ searchParams }: { searchParams: Promise<Sea
     listContacts(ctx, params),
     listCompanyOptions(ctx),
     seesTeam ? listMemberOptions(ctx) : [],
-    listTags(ctx),
+    listTagOptions(ctx),
   ])
   const members = memberOptions.map(({ id, name }) => ({ id, name }))
   const { rows, filters, total } = list

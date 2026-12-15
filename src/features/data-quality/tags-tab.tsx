@@ -10,7 +10,7 @@ import { useAction } from "@/features/settings/use-action"
 import { addContactTag } from "@/features/tags/actions"
 import { SuggestionChip } from "@/features/tags/suggestion-chip"
 import { listUntaggedContacts, suggestContactTags } from "./actions"
-import { AiOffNote } from "./ai-off-note"
+import { AiOffNote, type AiOffReason } from "./ai-off-note"
 import type { TagSuggestion } from "./tag-suggest"
 import { acceptTagSuggestion, tagRowNote, type TagResults } from "./view-logic"
 
@@ -22,7 +22,7 @@ const SUGGEST_FAILED = "Couldn't get suggestions. Try again."
  * Bulk AI tagging for up to 20 untagged contacts. Suggestions are only shown:
  * a tag is added when the person clicks "Add" or "Add all for this contact".
  */
-export function TagsTab() {
+export function TagsTab({ aiOffReason }: { aiOffReason: AiOffReason }) {
   const { tenant } = useWorkspace()
   const loader = useAction()
   const suggester = useAction()
@@ -36,7 +36,7 @@ export function TagsTab() {
   const [addAllFor, setAddAllFor] = useState<string | null>(null)
   const [addAllError, setAddAllError] = useState<{ contactId: string; message: string } | null>(null)
 
-  if (!tenant.aiAvailable) return <AiOffNote />
+  if (!tenant.aiAvailable) return <AiOffNote reason={aiOffReason} />
 
   const busy = adder.pending || addingAll
 

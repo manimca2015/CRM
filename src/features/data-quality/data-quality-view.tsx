@@ -3,6 +3,7 @@ import type { ReactNode } from "react"
 import { PageHeader } from "@/components/page-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { listMemberOptions } from "@/features/shared/options"
+import { aiConfigured } from "@/lib/ai"
 import { requirePermission } from "@/lib/context"
 import { can } from "@/lib/permissions"
 import { cn } from "@/lib/utils"
@@ -23,15 +24,18 @@ export async function DataQualityView({ searchParams }: { searchParams: DataQual
   const [params, ctx] = await Promise.all([searchParams, requirePermission("records.cleanup")])
   const tab = parseDataQualityTab(params.tab)
 
+  // Why the AI tabs are off, so the note never promises a toggle that cannot help.
+  const aiOffReason = aiConfigured() ? "tenant-off" : "no-key"
+
   let panel: ReactNode
   if (tab === "duplicates") {
     // Owner names for the merge dialog; only members who can merge open it.
     const members = can(ctx.role, "records.merge") && ctx.scope === "all" ? await listMemberOptions(ctx) : []
     panel = <DuplicatesTab members={members.map(({ id, name }) => ({ id, name }))} />
   } else if (tab === "tags") {
-    panel = <TagsTab />
+    panel = <TagsTab aiOffReason={aiOffReason} />
   } else {
-    panel = <IndustriesTab />
+    panel = <IndustriesTab aiOffReason={aiOffReason} />
   }
 
   return (
