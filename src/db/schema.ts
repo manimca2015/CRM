@@ -64,6 +64,14 @@ export type TenantSettings = {
     verified?: boolean
     checkedAt?: string
   }
+  ai?: {
+    /** Defaults to on; false turns off all AI features for this company. */
+    enabled?: boolean
+  }
+  import?: {
+    /** ISO 3166-1 alpha-2 country used to normalize imported phone numbers. */
+    defaultCountry?: string
+  }
 }
 
 const tsvector = customType<{ data: string }>({
