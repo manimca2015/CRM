@@ -1,9 +1,10 @@
 "use server"
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm"
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
-import { activities, companies, contacts, contactTags, duplicateDismissals, tags } from "@/db/schema"
+import { activities, attachments, companies, contacts, contactTags, deals, duplicateDismissals, tags } from "@/db/schema"
+import { logSystemActivity } from "@/features/activities/log"
 import { TAG_LIMITS, type Tag } from "@/features/tags/tags"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { aiConfigured, isAiAvailable } from "@/lib/ai"
@@ -20,6 +21,7 @@ import {
   type DuplicatePair,
   type DuplicateReason,
 } from "./duplicates"
+import { checkMergePair, fieldsTakenFromOther, mergedValues, type MergeContact } from "./merge"
 import { claudeIndustryCaller } from "./ai-industry"
 import { claudeTagCaller } from "./ai-tags"
 import {
@@ -463,5 +465,149 @@ export async function dismissDuplicate(raw: { a: string; b: string }): Promise<A
           .onConflictDoNothing(),
       ),
     )
+  })
+}
+
+const mergePairSchema = z.object({ keptId: z.uuid(), otherId: z.uuid() })
+
+const mergeContactColumns = {
+  id: contacts.id,
+  firstName: contacts.firstName,
+  lastName: contacts.lastName,
+  email: contacts.email,
+  phone: contacts.phone,
+  companyId: contacts.companyId,
+  ownerId: contacts.ownerId,
+  customFields: contacts.customFields,
+  createdAt: contacts.createdAt,
+}
+
+function pairFrom(found: MergeContact[], keptId: string, otherId: string): { kept: MergeContact; other: MergeContact } {
+  const problem = checkMergePair(keptId, otherId, found)
+  if (problem) throw new ActionError(problem)
+  const byId = new Map(found.map((row) => [row.id.toLowerCase(), row]))
+  return { kept: byId.get(keptId.toLowerCase())!, other: byId.get(otherId.toLowerCase())! }
+}
+
+export type MergeCounts = { activities: number; deals: number; attachments: number; tags: number }
+
+/** Both contacts and what would move from `otherId` to `keptId`. Changes nothing. */
+export async function mergePreview(raw: {
+  keptId: string
+  otherId: string
+}): Promise<ActionResult<{ kept: MergeContact; other: MergeContact; counts: MergeCounts }>> {
+  return runTenantAction({ schema: mergePairSchema, raw, permission: "records.merge" }, async (input, ctx) => {
+    return await guardDb("merge", "Couldn't merge these contacts.", () =>
+      ctx.db(async (tx) => {
+        const found = await tx
+          .select(mergeContactColumns)
+          .from(contacts)
+          .where(inArray(contacts.id, [input.keptId, input.otherId]))
+        const { kept, other } = pairFrom(found, input.keptId, input.otherId)
+
+        const [activityCount] = await tx
+          .select({ n: count() })
+          .from(activities)
+          .where(eq(activities.contactId, other.id))
+        const [dealCount] = await tx.select({ n: count() }).from(deals).where(eq(deals.contactId, other.id))
+        const [attachmentCount] = await tx
+          .select({ n: count() })
+          .from(attachments)
+          .where(eq(attachments.contactId, other.id))
+        const keptTags = tx
+          .select({ tagId: contactTags.tagId })
+          .from(contactTags)
+          .where(eq(contactTags.contactId, kept.id))
+        const [tagCount] = await tx
+          .select({ n: count() })
+          .from(contactTags)
+          .where(and(eq(contactTags.contactId, other.id), notInArray(contactTags.tagId, keptTags)))
+
+        return {
+          kept,
+          other,
+          counts: {
+            activities: activityCount?.n ?? 0,
+            deals: dealCount?.n ?? 0,
+            attachments: attachmentCount?.n ?? 0,
+            tags: tagCount?.n ?? 0,
+          },
+        }
+      }),
+    )
+  })
+}
+
+const mergeContactsSchema = mergePairSchema.extend({
+  choices: z.record(z.string().max(200), z.enum(["kept", "other"])),
+})
+
+/**
+ * Merges `otherId` into `keptId` in one transaction: the kept contact takes the
+ * chosen values, everything linked to the other moves over, the other is
+ * deleted, and the kept contact's timeline records the merge. Irreversible.
+ */
+export async function mergeContacts(raw: {
+  keptId: string
+  otherId: string
+  choices: Record<string, "kept" | "other">
+}): Promise<ActionResult<{ keptId: string }>> {
+  return runTenantAction({ schema: mergeContactsSchema, raw, permission: "records.merge" }, async (input, ctx) => {
+    const keptId = await guardDb("merge", "Couldn't merge these contacts.", () =>
+      ctx.db(async (tx) => {
+        // Lock both rows (in id order, so two merges can't deadlock) and re-check:
+        // either may have been merged or deleted while the dialog was open.
+        const found = await tx
+          .select(mergeContactColumns)
+          .from(contacts)
+          .where(inArray(contacts.id, [input.keptId, input.otherId]))
+          .orderBy(asc(contacts.id))
+          .for("update")
+        const { kept, other } = pairFrom(found, input.keptId, input.otherId)
+
+        // Only fields of these two contacts count; unknown choice keys are ignored.
+        const values = mergedValues(kept, other, input.choices)
+        const fields = fieldsTakenFromOther(kept, other, input.choices)
+
+        await tx
+          .update(contacts)
+          .set({ ...values, updatedAt: new Date() })
+          .where(eq(contacts.id, kept.id))
+
+        // Everything linked to the other contact must move BEFORE it is deleted:
+        // attachments.contact_id cascades (the files' rows would be destroyed) and
+        // activities/deals.contact_id are SET NULL (they'd be orphaned, not moved).
+        await tx.update(attachments).set({ contactId: kept.id }).where(eq(attachments.contactId, other.id))
+        await tx.update(activities).set({ contactId: kept.id }).where(eq(activities.contactId, other.id))
+        await tx.update(deals).set({ contactId: kept.id }).where(eq(deals.contactId, other.id))
+
+        // Union of tags: copy the other's tags onto the kept contact; ones it
+        // already has hit the (contact_id, tag_id) key and are skipped. The
+        // other's own contact_tags rows go with it in the cascade below.
+        await tx.execute(sql`
+          insert into contact_tags (tenant_id, contact_id, tag_id, created_by, created_at)
+          select tenant_id, ${kept.id}::uuid, tag_id, created_by, created_at
+          from contact_tags
+          where contact_id = ${other.id}
+          on conflict do nothing
+        `)
+
+        // Cascades the other's contact_tags and duplicate_dismissals rows.
+        const deleted = await tx.delete(contacts).where(eq(contacts.id, other.id)).returning({ id: contacts.id })
+        if (deleted.length !== 1) throw new ActionError("One of these contacts no longer exists. Refresh and try again.")
+
+        const mergedName = `${other.firstName} ${other.lastName}`.trim()
+        await logSystemActivity(tx, ctx, {
+          contactId: kept.id,
+          content: `Merged ${mergedName} into this contact`,
+          metadata: { mergedContactId: other.id, mergedName, fields },
+        })
+        return kept.id
+      }),
+    )
+
+    revalidatePath("/contacts", "layout")
+    revalidatePath("/data-quality")
+    return { keptId }
   })
 }
