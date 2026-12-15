@@ -7,6 +7,8 @@ import { companies, contacts } from "@/db/schema"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { tenantContactCount } from "@/features/shared/usage"
 import { getPlan, withinLimit } from "@/lib/plans"
+import { isAiAvailable } from "@/lib/ai"
+import { claudeMappingCaller, suggestMapping, type SuggestedMapping } from "./ai-mapping"
 import {
   MAX_CELL_LENGTH,
   MAX_IMPORT_ROWS,
@@ -32,6 +34,14 @@ const importSchema = z.object({
   lines: z.array(z.number().int().min(1).max(10_000_000)).max(MAX_IMPORT_ROWS).optional(),
   /** Match the Company column to companies by name and create the missing ones. */
   matchCompanies: z.boolean().default(false),
+})
+
+const suggestSchema = z.object({
+  headers: z.array(z.string().max(200)).max(200),
+  /** A few sample rows; the server trims them again before anything leaves. */
+  rows: z.array(z.array(z.string().max(100)).max(200)).max(5),
+  /** The rule-based mapping, one entry per header (same shape as importSchema.columns). */
+  ruleColumns: z.array(z.string().max(120).nullable()).max(200),
 })
 
 export type ImportResult = {
@@ -158,6 +168,30 @@ export async function importContacts(raw: unknown): Promise<ActionResult<ImportR
         skipped: errors.length,
         errors: errors.slice(0, MAX_REPORTED_ERRORS),
       }
+    }
+  )
+}
+
+/**
+ * Suggests targets for the columns the rule-based mapping left unmapped.
+ * Targets come from the tenant's settings, never from the browser, and every
+ * AI failure returns the rule mapping unchanged.
+ */
+export async function suggestColumnMappingAction(raw: unknown): Promise<ActionResult<SuggestedMapping>> {
+  return runTenantAction(
+    { schema: suggestSchema, raw, permission: "records.import" },
+    async (input, ctx) => {
+      if (!isAiAvailable(ctx.tenant.settings)) {
+        throw new ActionError("AI assist is off for this workspace.")
+      }
+      if (input.ruleColumns.length !== input.headers.length) {
+        throw new ActionError("The import data is inconsistent. Reload the page and try again.")
+      }
+      const targets = importTargets(ctx.tenant.settings.customFields?.contact ?? [])
+      return suggestMapping(
+        { headers: input.headers, rows: input.rows, ruleColumns: input.ruleColumns, targets },
+        claudeMappingCaller
+      )
     }
   )
 }
