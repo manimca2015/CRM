@@ -1,3 +1,8 @@
+/** Keeps each value on its own prompt line, whatever it contains. */
+export function oneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim()
+}
+
 export type AiOutcome<T> = { ok: true; value: T } | { ok: false }
 
 const TIMED_OUT = Symbol("timed out")

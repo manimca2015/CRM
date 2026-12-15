@@ -4,12 +4,12 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { activities, companies, contacts, contactTags, tags } from "@/db/schema"
-import { dbErrorCode } from "@/features/csv/db-error"
 import { TAG_LIMITS, type Tag } from "@/features/tags/tags"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { aiConfigured, isAiAvailable } from "@/lib/ai"
 import { runAiCall } from "@/lib/ai-call"
 import { can } from "@/lib/permissions"
+import { guardDb } from "./db-guard"
 import { claudeIndustryCaller } from "./ai-industry"
 import { claudeTagCaller } from "./ai-tags"
 import {
@@ -59,9 +59,8 @@ export async function suggestContactTags(raw: {
     const defs = ctx.tenant.settings.customFields?.contact ?? []
     const fieldLabels = Object.fromEntries(defs.map((def) => [def.key, def.label]))
 
-    let loaded: { inputs: Array<{ id: string; input: TagInput | null }>; allTags: Tag[]; onContact: Map<string, Tag[]> }
-    try {
-      loaded = await ctx.db(async (tx) => {
+    const loaded: { inputs: Array<{ id: string; input: TagInput | null }>; allTags: Tag[]; onContact: Map<string, Tag[]> } = await guardDb("tag-suggest", "Couldn't get suggestions. Try again.", () =>
+      ctx.db(async (tx) => {
         const rows = await tx
           .select({
             id: contacts.id,
@@ -125,13 +124,8 @@ export async function suggestContactTags(raw: {
           }),
         }))
         return { inputs, allTags, onContact }
-      })
-    } catch (err) {
-      if (err instanceof ActionError) throw err
-      if (err instanceof Error && "digest" in err) throw err
-      console.warn("[tag-suggest] failed", { code: dbErrorCode(err) })
-      throw new ActionError("Couldn't get suggestions. Try again.")
-    }
+      }),
+    )
 
     const results: TagSuggestResults["results"] = {}
     // Short keys in the prompt; database ids never leave the server.
@@ -171,21 +165,16 @@ export async function listCompaniesWithoutIndustry(): Promise<
   return runTenantAction(
     { schema: z.undefined(), raw: undefined, permission: "records.cleanup" },
     async (_input, ctx) => {
-      try {
-        return await ctx.db((tx) =>
+      return await guardDb("industry-suggest", "Couldn't get suggestions. Try again.", () =>
+        ctx.db((tx) =>
           tx
             .select({ id: companies.id, name: companies.name, domain: companies.domain })
             .from(companies)
             .where(noIndustry)
             .orderBy(asc(companies.createdAt), asc(companies.id))
             .limit(INDUSTRY_LIMITS.companiesPerCall),
-        )
-      } catch (err) {
-        if (err instanceof ActionError) throw err
-        if (err instanceof Error && "digest" in err) throw err
-        console.warn("[industry-suggest] failed", { code: dbErrorCode(err) })
-        throw new ActionError("Couldn't get suggestions. Try again.")
-      }
+        ),
+      )
     },
   )
 }
@@ -207,9 +196,8 @@ export async function suggestIndustries(raw: {
     }
     const ids = [...new Set(input.companyIds)]
 
-    let loaded: { rows: Array<{ id: string; name: string; domain: string | null }>; known: string[] }
-    try {
-      loaded = await ctx.db(async (tx) => {
+    const loaded: { rows: Array<{ id: string; name: string; domain: string | null }>; known: string[] } = await guardDb("industry-suggest", "Couldn't get suggestions. Try again.", () =>
+      ctx.db(async (tx) => {
         const rows = await tx
           .select({ id: companies.id, name: companies.name, domain: companies.domain })
           .from(companies)
@@ -221,13 +209,8 @@ export async function suggestIndustries(raw: {
           .orderBy(asc(companies.industry))
           .limit(INDUSTRY_LIMITS.known)
         return { rows, known: industries.map((row) => row.industry ?? "") }
-      })
-    } catch (err) {
-      if (err instanceof ActionError) throw err
-      if (err instanceof Error && "digest" in err) throw err
-      console.warn("[industry-suggest] failed", { code: dbErrorCode(err) })
-      throw new ActionError("Couldn't get suggestions. Try again.")
-    }
+      }),
+    )
     if (loaded.rows.length === 0) return { suggestions: [], aiFailed: false }
 
     // Short refs in the prompt; database ids never leave the server.
@@ -262,9 +245,8 @@ export async function setCompanyIndustries(raw: {
 }): Promise<ActionResult<{ updated: number }>> {
   return runTenantAction({ schema: setIndustriesSchema, raw, permission: "records.cleanup" }, async (input, ctx) => {
     const byId = new Map(input.items.map((item) => [item.companyId, item.industry]))
-    let updated = 0
-    try {
-      updated = await ctx.db(async (tx) => {
+    const updated = await guardDb("industry-suggest", "Couldn't save industries. Try again.", () =>
+      ctx.db(async (tx) => {
         let count = 0
         for (const [id, industry] of byId) {
           const rows = await tx
@@ -275,13 +257,8 @@ export async function setCompanyIndustries(raw: {
           count += rows.length
         }
         return count
-      })
-    } catch (err) {
-      if (err instanceof ActionError) throw err
-      if (err instanceof Error && "digest" in err) throw err
-      console.warn("[industry-suggest] failed", { code: dbErrorCode(err) })
-      throw new ActionError("Couldn't save industries. Try again.")
-    }
+      }),
+    )
     revalidatePath("/companies")
     return { updated }
   })

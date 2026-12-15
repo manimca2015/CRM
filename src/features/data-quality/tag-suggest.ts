@@ -1,3 +1,4 @@
+import { oneLine } from "@/lib/ai-call"
 import { findTagByName, normalizeTagName, tagNameError, type Tag } from "@/features/tags/tags"
 
 // What Claude sees about a contact when suggesting tags, and how its answer is
@@ -32,11 +33,6 @@ export function tagBatchBudget(contacts: number): { maxTokens: number; timeoutMs
     maxTokens: Math.min(600 + 300 * contacts, 6600),
     timeoutMs: Math.min(10_000 + 2_000 * contacts, 50_000),
   }
-}
-
-/** Keeps each value on its own prompt line, whatever it contains. */
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, " ").trim()
 }
 
 function capped(value: string | null | undefined, max: number): string | null {

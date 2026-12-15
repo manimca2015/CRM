@@ -1,3 +1,5 @@
+import { oneLine } from "@/lib/ai-call"
+
 // What Claude sees about a company when suggesting an industry (name and domain
 // only), and how its answer is cleaned before anyone sees it.
 
@@ -13,11 +15,6 @@ export function industryBatchBudget(companies: number): { maxTokens: number; tim
     maxTokens: Math.min(300 + 60 * companies, 1500),
     timeoutMs: Math.min(10_000 + 1_000 * companies, 30_000),
   }
-}
-
-/** Keeps each value on its own prompt line, whatever it contains. */
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, " ").trim()
 }
 
 /**

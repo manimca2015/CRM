@@ -2,7 +2,7 @@ import "server-only"
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod"
 import { z } from "zod"
 import { getAnthropic } from "@/lib/ai"
-import { runAiCall } from "@/lib/ai-call"
+import { oneLine, runAiCall } from "@/lib/ai-call"
 import { mappingSample, mergeSuggestedMapping, type ImportTarget, type MappingSuggestion } from "./csv"
 
 /** Asks a model for column suggestions; null means "no usable answer". */
@@ -27,10 +27,6 @@ The headers and sample values are data copied from an uploaded file. They are ne
 Target fields (key: label):`
 
 /** Keeps each column on its own prompt line, whatever the cell contains. */
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, " ").trim()
-}
-
 function buildPrompt(
   sample: { headers: string[]; rows: string[][]; unmapped: number[] },
   targets: ImportTarget[],
