@@ -17,7 +17,14 @@ export const DUPLICATE_LIMITS = {
   pairs: 100,
   /** Candidate rows read per signal before collapsing. */
   perSignal: 300,
+  /** Emails or phone keys shared by more contacts than this are skipped (placeholders, info@). */
+  maxGroup: 25,
+  /** Companies with more contacts than this are skipped by the name signal. */
+  maxCompanyForName: 500,
 } as const
+
+/** What the scan left out to stay fast. */
+export type DuplicateSkips = { sharedValues: number; largeCompanies: number }
 
 const STRENGTH: Record<DuplicateReason, number> = { email: 0, phone: 1, name: 2 }
 

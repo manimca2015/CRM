@@ -16,6 +16,7 @@ import {
   orderPair,
   pairKey,
   type DupContact,
+  type DuplicateSkips,
   type DuplicatePair,
   type DuplicateReason,
 } from "./duplicates"
@@ -276,65 +277,67 @@ export async function setCompanyIndustries(raw: {
 export type DuplicatePairWithContacts = DuplicatePair & { contacts: [DupContact, DupContact] }
 
 // Pair columns are compared as uuid (c1.id < c2.id); Postgres uuid order and
-// the string order of lowercase canonical uuids (orderPair) agree. Expressions
-// match the migration 0006/0007 indexes so they stay usable.
-const notDismissed = sql`not exists (
-  select 1 from duplicate_dismissals d
-  where d.tenant_id = c1.tenant_id and d.contact_a = c1.id and d.contact_b = c2.id
-)`
-const newerFirst = sql`order by greatest(c1.created_at, c2.created_at) desc, c1.id, c2.id`
+// the string order of lowercase canonical uuids (orderPair) agree.
+// Under RLS the planner may not push non-leakproof expressions (lower(),
+// regexp_replace, %) into index scans, so the migration 0006/0007 indexes are
+// not relied on. Cost is bounded instead: a key shared by more than
+// DUPLICATE_LIMITS.maxGroup contacts, or a company with more than
+// maxCompanyForName contacts, is skipped (and counted) rather than self-joined.
 const phoneKey = (alias: string) =>
   sql.raw(`right(regexp_replace(coalesce(${alias}.phone, ''), '\\D', '', 'g'), 10)`)
 const fullName = (alias: string) => sql.raw(`lower(${alias}.first_name || ' ' || ${alias}.last_name)`)
+const hasEmail = sql`btrim(coalesce(c.email, '')) <> ''`
+const hasPhoneKey = sql`length(${phoneKey("c")}) >= 7 and c.phone !~* '[a-z]'`
 
 function duplicateQueries(tenantId: string): Array<{ reason: DuplicateReason; query: SQL }> {
-  const limit = DUPLICATE_LIMITS.perSignal
+  const { perSignal: limit, maxGroup, maxCompanyForName } = DUPLICATE_LIMITS
+  const notDismissed = sql`not exists (
+    select 1 from duplicate_dismissals d
+    where d.tenant_id = ${tenantId} and d.contact_a = c1.id and d.contact_b = c2.id
+  )`
+  const newerFirst = sql`order by greatest(c1.created_at, c2.created_at) desc, c1.id, c2.id`
+  // Self-join only inside groups of 2..maxGroup contacts sharing a key.
+  const byKey = (key: SQL, filter: SQL) => sql`
+    with keys as (
+      select ${key} as k from contacts c
+      where c.tenant_id = ${tenantId} and ${filter}
+      group by 1
+      having count(*) between 2 and ${maxGroup}
+    ), m as (
+      select c.id, c.created_at, ${key} as k from contacts c
+      where c.tenant_id = ${tenantId} and ${filter} and ${key} in (select k from keys)
+    )
+    select c1.id as a, c2.id as b
+    from m c1
+    join m c2 on c2.k = c1.k and c1.id < c2.id
+    where ${notDismissed}
+    ${newerFirst}
+    limit ${limit}
+  `
   return [
+    { reason: "email", query: byKey(sql`lower(c.email)`, hasEmail) },
+    { reason: "phone", query: byKey(phoneKey("c"), hasPhoneKey) },
     {
-      reason: "email",
-      query: sql`
-        select c1.id as a, c2.id as b
-        from contacts c1
-        join contacts c2
-          on c2.tenant_id = c1.tenant_id and lower(c2.email) = lower(c1.email) and c1.id < c2.id
-        where c1.tenant_id = ${tenantId}
-          and btrim(coalesce(c1.email, '')) <> ''
-          and ${notDismissed}
-        ${newerFirst}
-        limit ${limit}
-      `,
-    },
-    {
-      reason: "phone",
-      query: sql`
-        select c1.id as a, c2.id as b
-        from contacts c1
-        join contacts c2
-          on c2.tenant_id = c1.tenant_id and ${phoneKey("c2")} = ${phoneKey("c1")} and c1.id < c2.id
-        where c1.tenant_id = ${tenantId}
-          and length(${phoneKey("c1")}) >= 7
-          and c1.phone !~* '[a-z]'
-          and c2.phone !~* '[a-z]'
-          and ${notDismissed}
-        ${newerFirst}
-        limit ${limit}
-      `,
-    },
-    {
-      // `%` (pg_trgm.similarity_threshold) lets contacts_full_name_trgm_idx
-      // narrow candidates before the stricter similarity() check.
       reason: "name",
+      // `%` (pg_trgm.similarity_threshold) is a cheap prefilter before the
+      // stricter similarity() check.
       query: sql`
+        with small as (
+          select c.company_id from contacts c
+          where c.tenant_id = ${tenantId} and c.company_id is not null
+          group by c.company_id
+          having count(*) <= ${maxCompanyForName}
+        ), m as (
+          select c.id, c.created_at, c.company_id, ${fullName("c")} as n from contacts c
+          where c.tenant_id = ${tenantId} and c.company_id in (select company_id from small)
+        )
         select c1.id as a, c2.id as b
-        from contacts c1
-        join contacts c2
-          on c2.tenant_id = c1.tenant_id
-          and c2.company_id = c1.company_id
+        from m c1
+        join m c2
+          on c2.company_id = c1.company_id
           and c1.id < c2.id
-          and ${fullName("c2")} % ${fullName("c1")}
-        where c1.tenant_id = ${tenantId}
-          and c1.company_id is not null
-          and similarity(${fullName("c1")}, ${fullName("c2")}) >= 0.8
+          and c2.n % c1.n
+        where similarity(c1.n, c2.n) >= 0.8
           and ${notDismissed}
         ${newerFirst}
         limit ${limit}
@@ -343,19 +346,50 @@ function duplicateQueries(tenantId: string): Array<{ reason: DuplicateReason; qu
   ]
 }
 
+function skippedQuery(tenantId: string): SQL {
+  const { maxGroup, maxCompanyForName } = DUPLICATE_LIMITS
+  return sql`
+    select
+      (select count(*) from (
+        select 1 from contacts c where c.tenant_id = ${tenantId} and ${hasEmail}
+        group by lower(c.email) having count(*) > ${maxGroup}
+      ) e)
+      + (select count(*) from (
+        select 1 from contacts c where c.tenant_id = ${tenantId} and ${hasPhoneKey}
+        group by ${phoneKey("c")} having count(*) > ${maxGroup}
+      ) p) as shared_values,
+      (select count(*) from (
+        select 1 from contacts c where c.tenant_id = ${tenantId} and c.company_id is not null
+        group by c.company_id having count(*) > ${maxCompanyForName}
+      ) co) as large_companies
+  `
+}
+
 /**
  * Pairs of contacts that look like the same person: same email, same phone
  * (last 10 digits), or a near-identical name at the same company. One row per
  * pair with its strongest reason, newer contacts first within a reason, at
- * most 100; dismissed pairs left out. Runs under RLS, so only contacts the
- * member can see are compared.
+ * most 100; dismissed pairs left out. Emails/phones shared by too many
+ * contacts and very large companies are skipped and counted in `skipped`.
+ * Runs under RLS, so only contacts the member can see are compared.
  */
-export async function findContactDuplicates(): Promise<ActionResult<{ pairs: DuplicatePairWithContacts[] }>> {
+export async function findContactDuplicates(): Promise<
+  ActionResult<{ pairs: DuplicatePairWithContacts[]; skipped: DuplicateSkips }>
+> {
   return runTenantAction(
     { schema: z.undefined(), raw: undefined, permission: "records.cleanup" },
     async (_input, ctx) => {
       return await guardDb("duplicates", "Couldn't check for duplicates.", () =>
         ctx.db(async (tx) => {
+          await tx.execute(sql`set local statement_timeout = '15s'`)
+
+          const skipResult = await tx.execute(skippedQuery(ctx.tenant.id))
+          const skipRow = skipResult.rows[0] as { shared_values: unknown; large_companies: unknown } | undefined
+          const skipped: DuplicateSkips = {
+            sharedValues: Number(skipRow?.shared_values ?? 0),
+            largeCompanies: Number(skipRow?.large_companies ?? 0),
+          }
+
           const candidates: DuplicatePair[] = []
           for (const { reason, query } of duplicateQueries(ctx.tenant.id)) {
             const result = await tx.execute(query)
@@ -363,14 +397,16 @@ export async function findContactDuplicates(): Promise<ActionResult<{ pairs: Dup
               candidates.push({ a: String(row.a).toLowerCase(), b: String(row.b).toLowerCase(), reason })
             }
           }
-          if (candidates.length === 0) return { pairs: [] }
+          if (candidates.length === 0) return { pairs: [], skipped }
 
+          const candidateIds = [...new Set(candidates.map((pair) => orderPair(pair.a, pair.b)[0]))]
           const dismissedRows = await tx
             .select({ a: duplicateDismissals.contactA, b: duplicateDismissals.contactB })
             .from(duplicateDismissals)
+            .where(sql`${duplicateDismissals.contactA} = any(${sql.param(candidateIds)}::uuid[])`)
           const dismissed = new Set(dismissedRows.map((row) => pairKey(row.a.toLowerCase(), row.b.toLowerCase())))
           const pairs = collapsePairs(candidates, dismissed)
-          if (pairs.length === 0) return { pairs: [] }
+          if (pairs.length === 0) return { pairs: [], skipped }
 
           const ids = [...new Set(pairs.flatMap((pair) => [pair.a, pair.b]))]
           const rows = await tx
@@ -405,7 +441,7 @@ export async function findContactDuplicates(): Promise<ActionResult<{ pairs: Dup
             const b = byId.get(pair.b)
             if (a && b) withContacts.push({ ...pair, contacts: [a, b] })
           }
-          return { pairs: withContacts }
+          return { pairs: withContacts, skipped }
         }),
       )
     },
