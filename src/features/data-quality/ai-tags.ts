@@ -8,7 +8,7 @@ export type RawTagReply = Array<{ id: string; tags: Array<{ name: string; reason
 /** Asks a model for tag suggestions; null means "no usable answer". */
 export type TagCaller = (
   prompt: { system: string; user: string },
-  signal?: AbortSignal,
+  options: { maxTokens: number; signal?: AbortSignal },
 ) => Promise<RawTagReply | null>
 
 const ReplySchema = z.object({
@@ -21,11 +21,11 @@ const ReplySchema = z.object({
 })
 
 /** Calls Claude with structured output; refusals and unparseable replies yield null. */
-export const claudeTagCaller: TagCaller = async (prompt, signal) => {
+export const claudeTagCaller: TagCaller = async (prompt, { maxTokens, signal }) => {
   const response = await getAnthropic().beta.messages.parse(
     {
       model: "claude-opus-5-5",
-      max_tokens: 2000,
+      max_tokens: maxTokens,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       system: prompt.system,

@@ -23,6 +23,17 @@ export type TagInput = {
 
 export type TagSuggestion = { name: string; tagId: string | null; reason: string }
 
+/**
+ * Output tokens and time allowed for one call covering `contacts` contacts.
+ * Reply length grows with the batch, so both scale (capped).
+ */
+export function tagBatchBudget(contacts: number): { maxTokens: number; timeoutMs: number } {
+  return {
+    maxTokens: Math.min(600 + 300 * contacts, 6600),
+    timeoutMs: Math.min(10_000 + 2_000 * contacts, 50_000),
+  }
+}
+
 /** Keeps each value on its own prompt line, whatever it contains. */
 function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim()

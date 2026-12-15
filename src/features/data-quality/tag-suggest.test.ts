@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildTagPrompt, filterTagSuggestions, tagInputFor } from "./tag-suggest"
+import { buildTagPrompt, filterTagSuggestions, tagBatchBudget, tagInputFor } from "./tag-suggest"
 
 const empty = {
   email: null,
@@ -86,6 +86,14 @@ describe("filterTagSuggestions", () => {
       { name: "Hot lead", tagId: null, reason: "first" },
       { name: "VIP", tagId: "t1", reason: "a" },
     ])
+  })
+})
+
+describe("tagBatchBudget", () => {
+  it("scales tokens and timeout with the batch, capped", () => {
+    expect(tagBatchBudget(1)).toEqual({ maxTokens: 900, timeoutMs: 12_000 })
+    expect(tagBatchBudget(20)).toEqual({ maxTokens: 6600, timeoutMs: 50_000 })
+    expect(tagBatchBudget(40)).toEqual({ maxTokens: 6600, timeoutMs: 50_000 })
   })
 })
 

@@ -14,6 +14,7 @@ import {
   buildTagPrompt,
   filterTagSuggestions,
   TAG_SUGGEST_LIMITS,
+  tagBatchBudget,
   tagInputFor,
   type TagInput,
   type TagSuggestion,
@@ -136,7 +137,12 @@ export async function suggestContactTags(raw: {
       asked.map(({ key, input: tagInput }) => ({ key, input: tagInput })),
       loaded.allTags.map((tag) => tag.name),
     )
-    const outcome = await runAiCall("tag-suggest", (signal) => claudeTagCaller(prompt, signal))
+    const budget = tagBatchBudget(asked.length)
+    const outcome = await runAiCall(
+      "tag-suggest",
+      (signal) => claudeTagCaller(prompt, { maxTokens: budget.maxTokens, signal }),
+      budget.timeoutMs,
+    )
     if (!outcome.ok) return { results, aiFailed: true }
 
     const byKey = new Map(outcome.value.map((entry) => [entry.id, entry.tags]))
