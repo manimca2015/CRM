@@ -1,6 +1,7 @@
 "use server"
 
-import { and, asc, desc, eq, inArray, lte, ne, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm"
+import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { activities, companies, contacts, contactTags, tags } from "@/db/schema"
 import { dbErrorCode } from "@/features/csv/db-error"
@@ -9,7 +10,15 @@ import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { aiConfigured, isAiAvailable } from "@/lib/ai"
 import { runAiCall } from "@/lib/ai-call"
 import { can } from "@/lib/permissions"
+import { claudeIndustryCaller } from "./ai-industry"
 import { claudeTagCaller } from "./ai-tags"
+import {
+  buildIndustryPrompt,
+  filterIndustrySuggestions,
+  INDUSTRY_LIMITS,
+  industryBatchBudget,
+  type IndustrySuggestion,
+} from "./industry-suggest"
 import {
   buildTagPrompt,
   filterTagSuggestions,
@@ -150,5 +159,130 @@ export async function suggestContactTags(raw: {
       results[id] = filterTagSuggestions(byKey.get(key) ?? [], loaded.allTags, loaded.onContact.get(id) ?? [])
     }
     return { results, aiFailed: false }
+  })
+}
+
+const noIndustry = or(isNull(companies.industry), sql`btrim(${companies.industry}) = ''`)
+
+/** Up to 20 companies with no industry, oldest first. */
+export async function listCompaniesWithoutIndustry(): Promise<
+  ActionResult<Array<{ id: string; name: string; domain: string | null }>>
+> {
+  return runTenantAction(
+    { schema: z.undefined(), raw: undefined, permission: "records.cleanup" },
+    async (_input, ctx) => {
+      try {
+        return await ctx.db((tx) =>
+          tx
+            .select({ id: companies.id, name: companies.name, domain: companies.domain })
+            .from(companies)
+            .where(noIndustry)
+            .orderBy(asc(companies.createdAt), asc(companies.id))
+            .limit(INDUSTRY_LIMITS.companiesPerCall),
+        )
+      } catch (err) {
+        if (err instanceof ActionError) throw err
+        if (err instanceof Error && "digest" in err) throw err
+        console.warn("[industry-suggest] failed", { code: dbErrorCode(err) })
+        throw new ActionError("Couldn't get suggestions. Try again.")
+      }
+    },
+  )
+}
+
+const industrySuggestSchema = z.object({
+  companyIds: z.array(z.uuid()).min(1).max(INDUSTRY_LIMITS.companiesPerCall),
+})
+
+/**
+ * Suggests an industry for 1–20 companies with one Claude call, sending only
+ * name and domain. Nothing is saved: the person accepts each suggestion.
+ */
+export async function suggestIndustries(raw: {
+  companyIds: string[]
+}): Promise<ActionResult<{ suggestions: IndustrySuggestion[]; aiFailed: boolean }>> {
+  return runTenantAction({ schema: industrySuggestSchema, raw, permission: "records.cleanup" }, async (input, ctx) => {
+    if (!isAiAvailable(ctx.tenant.settings, aiConfigured())) {
+      throw new ActionError("AI suggestions are turned off.")
+    }
+    const ids = [...new Set(input.companyIds)]
+
+    let loaded: { rows: Array<{ id: string; name: string; domain: string | null }>; known: string[] }
+    try {
+      loaded = await ctx.db(async (tx) => {
+        const rows = await tx
+          .select({ id: companies.id, name: companies.name, domain: companies.domain })
+          .from(companies)
+          .where(and(inArray(companies.id, ids), noIndustry))
+        const industries = await tx
+          .selectDistinct({ industry: companies.industry })
+          .from(companies)
+          .where(and(isNotNull(companies.industry), sql`btrim(${companies.industry}) <> ''`))
+          .orderBy(asc(companies.industry))
+          .limit(INDUSTRY_LIMITS.known)
+        return { rows, known: industries.map((row) => row.industry ?? "") }
+      })
+    } catch (err) {
+      if (err instanceof ActionError) throw err
+      if (err instanceof Error && "digest" in err) throw err
+      console.warn("[industry-suggest] failed", { code: dbErrorCode(err) })
+      throw new ActionError("Couldn't get suggestions. Try again.")
+    }
+    if (loaded.rows.length === 0) return { suggestions: [], aiFailed: false }
+
+    // Short refs in the prompt; database ids never leave the server.
+    const refs = new Map<string, string>()
+    const asked = loaded.rows.map((row, i) => {
+      const ref = `co${i + 1}`
+      refs.set(ref, row.id)
+      return { ref, name: row.name, domain: row.domain }
+    })
+    const prompt = buildIndustryPrompt(asked, loaded.known)
+    const budget = industryBatchBudget(asked.length)
+    const outcome = await runAiCall(
+      "industry-suggest",
+      (signal) => claudeIndustryCaller(prompt, { maxTokens: budget.maxTokens, signal }),
+      budget.timeoutMs,
+    )
+    if (!outcome.ok) return { suggestions: [], aiFailed: true }
+    return { suggestions: filterIndustrySuggestions(outcome.value, refs, loaded.known), aiFailed: false }
+  })
+}
+
+const setIndustriesSchema = z.object({
+  items: z
+    .array(z.object({ companyId: z.uuid(), industry: z.string().trim().min(1).max(INDUSTRY_LIMITS.maxChars) }))
+    .min(1)
+    .max(INDUSTRY_LIMITS.companiesPerCall),
+})
+
+/** Saves accepted industries; companies that got an industry meanwhile are skipped. */
+export async function setCompanyIndustries(raw: {
+  items: Array<{ companyId: string; industry: string }>
+}): Promise<ActionResult<{ updated: number }>> {
+  return runTenantAction({ schema: setIndustriesSchema, raw, permission: "records.cleanup" }, async (input, ctx) => {
+    const byId = new Map(input.items.map((item) => [item.companyId, item.industry]))
+    let updated = 0
+    try {
+      updated = await ctx.db(async (tx) => {
+        let count = 0
+        for (const [id, industry] of byId) {
+          const rows = await tx
+            .update(companies)
+            .set({ industry })
+            .where(and(eq(companies.id, id), noIndustry))
+            .returning({ id: companies.id })
+          count += rows.length
+        }
+        return count
+      })
+    } catch (err) {
+      if (err instanceof ActionError) throw err
+      if (err instanceof Error && "digest" in err) throw err
+      console.warn("[industry-suggest] failed", { code: dbErrorCode(err) })
+      throw new ActionError("Couldn't save industries. Try again.")
+    }
+    revalidatePath("/companies")
+    return { updated }
   })
 }
