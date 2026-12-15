@@ -179,6 +179,21 @@ export type ImportRecord = {
 
 export type RowError = { line: number; message: string }
 
+/** Drops the records on `skipLines` (rows the user marked as duplicates). */
+export function applySkips(
+  records: ImportRecord[],
+  skipLines: number[]
+): { kept: ImportRecord[]; skipped: RowError[] } {
+  const skip = new Set(skipLines)
+  const kept: ImportRecord[] = []
+  const skipped: RowError[] = []
+  for (const record of records) {
+    if (skip.has(record.line)) skipped.push({ line: record.line, message: "Skipped as a possible duplicate." })
+    else kept.push(record)
+  }
+  return { kept, skipped }
+}
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** Trims a cell and undoes the apostrophe our own export adds in front of = + - @. */

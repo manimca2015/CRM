@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { CustomFieldDef } from "@/db/schema"
 import {
   MAX_IMPORT_ROWS,
+  applySkips,
   autoMapColumns,
   checkImportSize,
   csvCell,
@@ -361,5 +362,30 @@ describe("flagFileDuplicates", () => {
   it("never flags rows with null or short phones", () => {
     const rows = [record(2, null), record(3, null), record(4, "12345"), record(5, "12345")]
     expect(flagFileDuplicates(rows)).toEqual([])
+  })
+})
+
+describe("applySkips", () => {
+  const rec = (line: number): ImportRecord => ({
+    line,
+    firstName: "A",
+    lastName: "B",
+    email: null,
+    phone: null,
+    company: null,
+    customFields: {},
+    original: {},
+  })
+
+  it("drops the skipped lines and reports each one", () => {
+    const { kept, skipped } = applySkips([rec(2), rec(3), rec(4)], [3])
+    expect(kept.map((r) => r.line)).toEqual([2, 4])
+    expect(skipped).toEqual([{ line: 3, message: "Skipped as a possible duplicate." }])
+  })
+
+  it("ignores skip lines that match no record", () => {
+    const { kept, skipped } = applySkips([rec(2)], [9])
+    expect(kept).toHaveLength(1)
+    expect(skipped).toEqual([])
   })
 })

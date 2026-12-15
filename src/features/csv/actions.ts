@@ -7,12 +7,13 @@ import { companies, contacts } from "@/db/schema"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { tenantContactCount } from "@/features/shared/usage"
 import { getPlan, withinLimit } from "@/lib/plans"
-import { isAiAvailable } from "@/lib/ai"
+import { importCountry, isAiAvailable } from "@/lib/ai"
 import { claudeMappingCaller, suggestMapping, type SuggestedMapping } from "./ai-mapping"
 import {
   FIELD_LIMITS,
   MAX_CELL_LENGTH,
   MAX_IMPORT_ROWS,
+  applySkips,
   importTargets,
   mappingProblems,
   phoneMatchKey,
@@ -37,6 +38,8 @@ const importSchema = z.object({
   lines: z.array(z.number().int().min(1).max(10_000_000)).max(MAX_IMPORT_ROWS).optional(),
   /** Match the Company column to companies by name and create the missing ones. */
   matchCompanies: z.boolean().default(false),
+  /** Lines the user chose to skip as possible duplicates. */
+  skipLines: z.array(z.number().int().min(1)).max(MAX_IMPORT_ROWS).default([]),
 })
 
 const suggestSchema = z.object({
@@ -101,12 +104,15 @@ export async function importContacts(raw: unknown): Promise<ActionResult<ImportR
         throw new ActionError("The import data is inconsistent. Reload the page and try again.")
       }
 
-      const { valid, errors } = validateImportRows({
+      const { valid: validRows, errors } = validateImportRows({
         columns: input.columns,
         rows: input.rows,
         lines: input.lines,
         defs,
+        defaultCountry: importCountry(ctx.tenant.settings),
       })
+      const { kept: valid, skipped: skippedDuplicates } = applySkips(validRows, input.skipLines)
+      errors.push(...skippedDuplicates)
 
       const result = await ctx.db(async (tx) => {
         const inTenant = eq(contacts.tenantId, ctx.tenant.id)
