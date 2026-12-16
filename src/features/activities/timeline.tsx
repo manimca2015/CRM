@@ -2,6 +2,7 @@ import { MessagesSquare } from "lucide-react"
 import { EmptyState } from "@/components/empty-state"
 import { requireTenantContext } from "@/lib/context"
 import { can } from "@/lib/permissions"
+import { isAiAvailable } from "@/lib/ai"
 import { listMemberOptions } from "@/features/shared/options"
 import { ActivityComposer } from "./composer"
 import { listTimeline, parseTimelineTarget } from "./queries"
@@ -37,6 +38,7 @@ export async function ActivityTimeline(props: { contactId?: string; dealId?: str
       <ActivityComposer
         target={target}
         members={members.map((member) => ({ id: member.id, name: member.name }))}
+        aiAvailable={isAiAvailable(ctx.tenant.settings)}
       />
 
       {page.entries.length === 0 ? (

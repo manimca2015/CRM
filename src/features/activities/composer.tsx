@@ -6,6 +6,7 @@ import {
   Loader2,
   Mail,
   Phone,
+  Sparkles,
   StickyNote,
   type LucideIcon,
 } from "lucide-react"
@@ -20,6 +21,10 @@ import { cn } from "@/lib/utils"
 import { createTask } from "@/features/tasks/actions"
 import { fromLocalInputValue } from "@/features/tasks/datetime"
 import { NativeSelect } from "@/features/tasks/native-select"
+import { localDueAt } from "@/features/next-steps/next-steps"
+import { tidyNote } from "@/features/note-cleanup/actions"
+import { NOTE_CLEANUP_LIMITS, composeNote, type TidyItem, type TidyResult } from "@/features/note-cleanup/note-cleanup"
+import { ActionItemChecklist, TidyPreview } from "@/features/note-cleanup/tidy-preview"
 import type { PersonOption } from "@/features/tasks/types"
 import { logActivity } from "./actions"
 import type { LoggableType, TimelineTarget } from "./types"
@@ -45,10 +50,13 @@ const TYPES: Array<{
 export function ActivityComposer({
   target,
   members,
+  aiAvailable = false,
 }: {
   target: TimelineTarget
   /** Assignable members. Empty unless the viewer has `records.assign`. */
   members: PersonOption[]
+  /** Shows "Tidy up" for notes, calls, emails and meetings. */
+  aiAvailable?: boolean
 }) {
   const { user, can } = useWorkspace()
   const canAssign = can("records.assign") && members.length > 0
@@ -60,6 +68,11 @@ export function ActivityComposer({
   const [assigneeId, setAssigneeId] = useState(user.id)
   const [errors, setErrors] = useState<Record<string, string[]>>({})
   const [pending, startTransition] = useTransition()
+  const [tidying, startTidy] = useTransition()
+  const [preview, setPreview] = useState<TidyResult | null>(null)
+  // Action items from an accepted tidy-up; checked ones become tasks on log.
+  const [items, setItems] = useState<TidyItem[]>([])
+  const [checked, setChecked] = useState<Set<number>>(new Set())
 
   const current = TYPES.find((option) => option.value === type) ?? TYPES[0]
 
@@ -89,10 +102,49 @@ export function ActivityComposer({
         return
       }
       toast.success(current.success)
+      if (type !== "task") await createCheckedTasks()
       setContent("")
       setDue("")
+      setPreview(null)
+      setItems([])
+      setChecked(new Set())
     })
   }
+
+  /** After a note is logged: each checked action item becomes a task for the logger. */
+  async function createCheckedTasks() {
+    const picked = items.filter((_, index) => checked.has(index))
+    if (picked.length === 0) return
+    let added = 0
+    for (const item of picked) {
+      const dueDate = item.dueDate ? fromLocalInputValue(localDueAt(item.dueDate, new Date())) : null
+      const result = await createTask({ ...target, content: item.title, dueDate: dueDate ?? null })
+      if (result.ok) added += 1
+    }
+    if (added === picked.length) toast.success(added === 1 ? "1 task added" : `${added} tasks added`)
+    else toast.error(`Added ${added} of ${picked.length} tasks. Add the rest from the Task tab.`)
+  }
+
+  function runTidy() {
+    startTidy(async () => {
+      const result = await tidyNote({ text: content, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+      if (!result.ok) {
+        toast.error(result.fieldErrors ? "Couldn't tidy this note. Try again." : result.error)
+        return
+      }
+      setPreview(result.data)
+    })
+  }
+
+  function acceptTidied() {
+    if (!preview) return
+    setContent(composeNote(preview))
+    setItems(preview.actionItems)
+    setChecked(new Set())
+    setPreview(null)
+  }
+
+  const canTidy = aiAvailable && type !== "task" && content.trim().length >= NOTE_CLEANUP_LIMITS.minChars
 
   const contentError = errors.content?.[0]
   const dueError = errors.dueDate?.[0]
@@ -198,7 +250,40 @@ export function ActivityComposer({
         </div>
       )}
 
-      <div className="mt-3 flex justify-end">
+      {preview && type !== "task" && (
+        <TidyPreview result={preview} onUse={acceptTidied} onDiscard={() => setPreview(null)} />
+      )}
+
+      {items.length > 0 && type !== "task" && (
+        <ActionItemChecklist
+          items={items}
+          checked={checked}
+          disabled={pending}
+          onToggle={(index, value) =>
+            setChecked((prev) => {
+              const next = new Set(prev)
+              if (value) next.add(index)
+              else next.delete(index)
+              return next
+            })
+          }
+        />
+      )}
+
+      <div className="mt-3 flex flex-col-reverse justify-end gap-2 sm:flex-row">
+        {aiAvailable && type !== "task" && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-11 w-full sm:w-auto md:h-9"
+            onClick={runTidy}
+            disabled={!canTidy || tidying || pending}
+            title={canTidy ? undefined : "Type at least 20 characters to tidy up"}
+          >
+            {tidying ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+            {tidying ? "Tidying…" : "Tidy up"}
+          </Button>
+        )}
         <Button
           type="submit"
           className="h-11 w-full sm:w-auto md:h-9"
