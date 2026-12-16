@@ -97,7 +97,7 @@ function Column({
       ref={setNodeRef}
       aria-labelledby={headingId}
       className={cn(
-        "flex w-[85vw] max-w-80 shrink-0 snap-start flex-col rounded-xl border-t-2 bg-muted/60 transition-colors md:w-72",
+        "flex w-[85vw] max-w-80 shrink-0 snap-start flex-col rounded-xl border-t-2 bg-muted/60 transition-colors md:w-72 lg:w-auto lg:min-w-36 lg:flex-1 lg:basis-0",
         isOver && "bg-muted"
       )}
       style={{ borderTopColor: stage.color }}

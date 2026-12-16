@@ -16,7 +16,7 @@ export function BoardSkeleton() {
         {CARDS_PER_COLUMN.map((cards, column) => (
           <div
             key={column}
-            className="flex w-[85vw] max-w-80 shrink-0 flex-col gap-2 rounded-xl bg-muted/60 p-2 md:w-72"
+            className="flex w-[85vw] max-w-80 shrink-0 flex-col gap-2 rounded-xl bg-muted/60 p-2 md:w-72 lg:w-auto lg:min-w-36 lg:flex-1 lg:basis-0"
           >
             <div className="px-1 pt-1 pb-2">
               <Skeleton className="h-4 w-24 bg-background" />

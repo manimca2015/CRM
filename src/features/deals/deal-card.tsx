@@ -26,8 +26,10 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts.at(-1)![0] : "")).toUpperCase() || "?"
 }
 
+// Right padding clears the actions button. On wide screens, where board columns
+// are narrower, only the title needs it: the button sits beside the title.
 const CARD_CLASS =
-  "rounded-lg border bg-card p-3 pr-11 text-card-foreground shadow-xs outline-none md:pr-9"
+  "rounded-lg border bg-card p-3 pr-11 text-card-foreground shadow-xs outline-none md:pr-9 lg:pr-3"
 
 /** Card content. `linked` is off for the drag overlay, which is only a picture of the card. */
 export function DealCardBody({ deal, linked = true }: { deal: DealRecord; linked?: boolean }) {
@@ -38,12 +40,12 @@ export function DealCardBody({ deal, linked = true }: { deal: DealRecord; linked
         <Link
           href={`/deals/${deal.id}`}
           draggable={false}
-          className="line-clamp-2 text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:underline"
+          className="line-clamp-2 text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:underline lg:pr-6"
         >
           {deal.title}
         </Link>
       ) : (
-        <span className="line-clamp-2 text-sm font-medium">{deal.title}</span>
+        <span className="line-clamp-2 text-sm font-medium lg:pr-6">{deal.title}</span>
       )}
       <p className="mt-1 text-sm font-semibold tabular-nums">
         {formatCurrency(deal.value, deal.currency)}
