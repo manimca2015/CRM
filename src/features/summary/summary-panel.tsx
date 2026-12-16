@@ -1,6 +1,6 @@
 "use client"
 
-import { Copy, Sparkles } from "lucide-react"
+import { Copy, Info, Sparkles } from "lucide-react"
 import { useId, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -8,6 +8,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAction } from "@/features/settings/use-action"
 import { summarizeRecord } from "./actions"
 import type { RecordSummary } from "./summary"
+
+const FAILED = "Couldn't summarize. Try again."
+const NO_HISTORY = "Not enough history to summarize yet."
 
 function asText(summary: RecordSummary): string {
   const parts = [`Status: ${summary.status}`]
@@ -34,7 +37,9 @@ function List({ title, items }: { title: string; items: string[] }) {
 /** "Summarize" card for a contact or deal. The brief is shown, never saved. */
 export function SummaryPanel({ kind, id }: { kind: "contact" | "deal"; id: string }) {
   const headingId = useId()
-  const { run, pending, error } = useAction()
+  const { run, pending, error: actionError, fieldErrors } = useAction()
+  // A rejected request (bad id) has field errors and no message; still say something.
+  const error = actionError ?? (Object.keys(fieldErrors).length > 0 ? FAILED : null)
   const [summary, setSummary] = useState<RecordSummary | null>(null)
   const [noHistory, setNoHistory] = useState(false)
 
@@ -47,6 +52,11 @@ export function SummaryPanel({ kind, id }: { kind: "contact" | "deal"; id: strin
           if (data === "no-history") {
             setSummary(null)
             setNoHistory(true)
+            toast.info(NO_HISTORY)
+          } else if (!data.status) {
+            setSummary(null)
+            setNoHistory(false)
+            toast.error(FAILED)
           } else {
             setNoHistory(false)
             setSummary(data)
@@ -86,9 +96,17 @@ export function SummaryPanel({ kind, id }: { kind: "contact" | "deal"; id: strin
             <Skeleton className="h-4 w-2/3" />
           </div>
         ) : error ? (
-          <p className="text-sm text-destructive">{error}</p>
+          <p role="alert" className="text-sm text-destructive">{error}</p>
         ) : noHistory ? (
-          <p className="text-sm text-muted-foreground">Not enough history to summarize yet.</p>
+          <div role="status" className="flex gap-2 rounded-lg border border-dashed p-3 text-sm">
+            <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <p>
+              <span className="font-medium">{NO_HISTORY}</span>{" "}
+              <span className="text-muted-foreground">
+                Log a call, email, meeting, note or task on this {kind}, then summarize again.
+              </span>
+            </p>
+          </div>
         ) : summary ? (
           <>
             <p className="text-sm">{summary.status}</p>
