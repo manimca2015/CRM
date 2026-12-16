@@ -125,3 +125,51 @@ describe("firstNameOnly", () => {
     expect(firstNameOnly("  ")).toBeNull()
   })
 })
+
+describe("review fixes", () => {
+  it("lists open tasks outside the newest 30 in their own block", () => {
+    const recent = Array.from({ length: 30 }, () => activity())
+    const old = activity({ type: "task", content: "Send contract", dueDate: new Date("2026-12-20T00:00:00Z") })
+    const { user } = buildSummaryPrompt(input({ activities: recent, openTasks: [old] }))
+    expect(user).toContain("Open tasks:")
+    expect(user).toContain("Send contract (open, due 2026-12-20)")
+  })
+
+  it("does not repeat an open task that is already in the activity list", () => {
+    const task = activity({ type: "task", content: "Send contract", dueDate: new Date("2026-12-20T00:00:00Z") })
+    const { user } = buildSummaryPrompt(input({ activities: [task], openTasks: [task] }))
+    expect(user.match(/Send contract/g)).toHaveLength(1)
+  })
+
+  it("counts an open task alone as history", () => {
+    expect(hasHistory(input({ activities: [], openTasks: [activity({ type: "task" })] }))).toBe(true)
+  })
+
+  it("writes dates in the given time zone", () => {
+    const due = new Date("2026-12-19T18:30:00Z") // 20 Dec, 00:00 in India
+    const { user } = buildSummaryPrompt(
+      input({
+        timeZone: "Asia/Kolkata",
+        today: new Date("2026-12-16T20:00:00Z"), // 17 Dec, 01:30 in India
+        activities: [activity({ type: "task", content: "Send quote", dueDate: due })],
+      })
+    )
+    expect(user).toContain("Today: 2026-12-17")
+    expect(user).toContain("Send quote (open, due 2026-12-20)")
+  })
+
+  it("hides email addresses and phone numbers in activity text", () => {
+    const { user } = buildSummaryPrompt(
+      input({ activities: [activity({ content: "Mail ava.chen@acme.com or call +91 98765 43210 / (415) 555-0100" })] })
+    )
+    expect(user).not.toContain("acme.com")
+    expect(user).not.toContain("98765")
+    expect(user).not.toContain("555-0100")
+    expect(user).toContain("Mail [email] or call [phone] / [phone]")
+  })
+
+  it("keeps ordinary numbers such as amounts and dates", () => {
+    const { user } = buildSummaryPrompt(input({ activities: [activity({ content: "20 seats at 1,25,000 by 2027-01-10" })] }))
+    expect(user).toContain("20 seats at 1,25,000 by 2027-01-10")
+  })
+})

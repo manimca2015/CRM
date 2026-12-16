@@ -40,7 +40,7 @@ export function SummaryPanel({ kind, id }: { kind: "contact" | "deal"; id: strin
 
   function summarize() {
     run(
-      () => summarizeRecord({ kind, id }),
+      () => summarizeRecord({ kind, id, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       {
         inline: true,
         onSuccess: (data) => {
