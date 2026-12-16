@@ -33,7 +33,7 @@ const escapeHtml = (value: string) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
 
-const PLATFORM_NAME = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM"
+const PLATFORM_NAME = process.env.NEXT_PUBLIC_APP_NAME || "Aura CRM"
 
 export function renderEmail(tenant: EmailTenant | null, content: EmailContent) {
   const brandName = tenant?.settings.email?.senderName || tenant?.name || PLATFORM_NAME

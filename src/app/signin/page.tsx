@@ -13,7 +13,7 @@ import { getSessionUser, isSuperAdmin } from "@/lib/context"
 
 export const metadata: Metadata = { title: "Platform sign in", robots: { index: false } }
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM"
+const appName = process.env.NEXT_PUBLIC_APP_NAME || "Aura CRM"
 
 export default function PlatformSignInPage() {
   return (

@@ -64,7 +64,7 @@ type HostMode = { kind: "platform" } | { kind: "custom-domain"; hostname: string
 
 function createAuth(mode: HostMode) {
   return betterAuth({
-    appName: process.env.NEXT_PUBLIC_APP_NAME || "WezCRM",
+    appName: process.env.NEXT_PUBLIC_APP_NAME || "Aura CRM",
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL:
       mode.kind === "custom-domain"

@@ -5,7 +5,7 @@ import { ThemeToggle } from "@/components/shell/theme-toggle"
 
 // Shared frame and facts for the platform's legal pages (privacy, terms).
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM"
+const appName = process.env.NEXT_PUBLIC_APP_NAME || "Aura CRM"
 
 /**
  * Who the documents are from. Set these before going live:

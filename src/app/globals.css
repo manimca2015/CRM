@@ -55,7 +55,7 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  /* Brand: the WezCRM logo indigo. A workspace's own colors override these
+  /* Brand: the Aura CRM logo indigo. A workspace's own colors override these
      (see lib/branding.ts). */
   --primary: #4f35e8;
   --primary-foreground: #ffffff;

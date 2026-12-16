@@ -34,7 +34,7 @@ const display = Bricolage_Grotesque({
   display: "swap",
 });
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME || "WezCRM";
+const appName = process.env.NEXT_PUBLIC_APP_NAME || "Aura CRM";
 
 // Read once when the page is built, not during render: this page is
 // prerendered, so the year is refreshed by each deployment.
