@@ -1,14 +1,18 @@
 import "server-only"
 
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm"
-import { activities, companies, contacts, contactTags, deals, pipelineStages, tags, users } from "@/db/schema"
+import { activities, companies, contacts, contactTags, deals, pipelineStages, tags, tenantMembers, users } from "@/db/schema"
 import { displayCustomValue } from "@/features/contacts/custom-fields"
 import { ActionError } from "@/lib/action"
 import type { TenantContext } from "@/lib/context"
 import { formatCurrency } from "@/lib/format"
 import { FIELD_PREFIX, SUMMARY_LIMITS, firstNameOnly, safeTimeZone, type SummaryInput } from "./summary"
 
-export type LoadedDeal = { ownerId: string | null; stageKind: string | null }
+export type LoadedDeal = {
+  /** Deal owner, only while they are still a member of this workspace. */
+  ownerId: string | null
+  stageKind: string | null
+}
 
 /**
  * Everything the AI features send about one contact or deal: facts (never
@@ -73,7 +77,8 @@ export async function loadRecordInput(
               expectedCloseDate: deals.expectedCloseDate,
               stageName: pipelineStages.name,
               stageKind: pipelineStages.kind,
-              ownerId: deals.ownerId,
+              // A departed owner keeps deals.owner_id but has no membership row.
+              ownerId: tenantMembers.userId,
               contactFirstName: contacts.firstName,
               companyName: companies.name,
               ownerName: owner.name,
@@ -83,6 +88,10 @@ export async function loadRecordInput(
             .leftJoin(contacts, eq(contacts.id, deals.contactId))
             .leftJoin(companies, eq(companies.id, deals.companyId))
             .leftJoin(owner, eq(owner.id, deals.ownerId))
+            .leftJoin(
+              tenantMembers,
+              and(eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.userId, deals.ownerId))
+            )
             .where(and(eq(deals.id, id), eq(deals.tenantId, tenantId)))
             .limit(1)
           if (!row) throw new ActionError("Not found.")

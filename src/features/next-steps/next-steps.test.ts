@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { SummaryInput } from "@/features/summary/summary"
-import { NEXT_STEP_LIMITS, buildNextStepPrompt, cleanNextSteps, taskContentFor } from "./next-steps"
+import { NEXT_STEP_LIMITS, buildNextStepPrompt, cleanNextSteps, localDueAt, taskContentFor } from "./next-steps"
 
 const today = "2026-12-16"
 const raw = (overrides: Partial<{ kind: string; title: string; dueDate: string; reason: string }> = {}) => ({
@@ -75,5 +75,24 @@ describe("buildNextStepPrompt", () => {
     expect(system).toContain("YYYY-MM-DD")
     expect(user).toContain("Deal: Globex rollout")
     expect(user).toContain("Today: 2026-12-16")
+  })
+})
+
+describe("localDueAt", () => {
+  // Local-time Dates, so the test holds in any machine zone.
+  it("uses 09:00 for a future day", () => {
+    expect(localDueAt("2026-12-18", new Date(2026, 11, 16, 15, 30))).toBe("2026-12-18T09:00")
+  })
+
+  it("uses 09:00 for today before 09:00", () => {
+    expect(localDueAt("2026-12-16", new Date(2026, 11, 16, 8, 15))).toBe("2026-12-16T09:00")
+  })
+
+  it("uses the next full hour for today after 09:00, so the task is not born overdue", () => {
+    expect(localDueAt("2026-12-16", new Date(2026, 11, 16, 15, 30))).toBe("2026-12-16T16:00")
+  })
+
+  it("keeps a late-evening task on the same day", () => {
+    expect(localDueAt("2026-12-16", new Date(2026, 11, 16, 23, 40))).toBe("2026-12-16T23:59")
   })
 })

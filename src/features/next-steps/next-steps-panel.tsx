@@ -9,7 +9,7 @@ import { createTask } from "@/features/tasks/actions"
 import { fromLocalInputValue } from "@/features/tasks/datetime"
 import { formatDate } from "@/lib/format"
 import { suggestNextSteps } from "./actions"
-import { taskContentFor, type NextStep, type NextStepKind } from "./next-steps"
+import { localDueAt, taskContentFor, type NextStep, type NextStepKind } from "./next-steps"
 
 const FAILED = "Couldn't get suggestions. Try again."
 
@@ -52,8 +52,8 @@ export function NextStepsPanel({ dealId }: { dealId: string }) {
       () =>
         createTask({
           content: taskContentFor(step),
-          // 09:00 in the browser's zone on the suggested day.
-          dueDate: fromLocalInputValue(`${step.dueDate}T09:00`),
+          // 09:00 local on the day, or the next hour when that is already past today.
+          dueDate: fromLocalInputValue(localDueAt(step.dueDate, new Date())),
           assigneeId: ownerId,
           dealId,
         }),
@@ -79,7 +79,8 @@ export function NextStepsPanel({ dealId }: { dealId: string }) {
           size="sm"
           variant="outline"
           onClick={runSuggest}
-          disabled={suggest.pending}
+          // New suggestions reuse row indexes; wait for an add to finish first.
+          disabled={suggest.pending || add.pending}
           className="min-h-11 md:min-h-8"
         >
           {steps ? "Suggest again" : "Suggest next steps"}

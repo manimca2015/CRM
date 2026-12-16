@@ -84,3 +84,17 @@ export function cleanNextSteps(raw: RawNextStep[], today: string): NextStep[] {
 export function taskContentFor(step: NextStep): string {
   return `${step.kind[0].toUpperCase()}${step.kind.slice(1)}: ${step.title}`
 }
+
+const pad = (n: number) => String(n).padStart(2, "0")
+
+/**
+ * Local "YYYY-MM-DDTHH:mm" due time for an added suggestion: 09:00 on the day,
+ * or — when the day is today and 09:00 has passed — the next full hour (23:59
+ * at the latest), so a task added in the afternoon is not overdue at once.
+ */
+export function localDueAt(day: string, now: Date): string {
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  if (day !== today || now.getHours() < 9) return `${day}T09:00`
+  const next = now.getHours() + 1
+  return next > 23 ? `${day}T23:59` : `${day}T${pad(next)}:00`
+}
