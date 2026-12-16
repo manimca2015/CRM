@@ -6,6 +6,7 @@ import {
   cleanFollowUp,
   logContentFor,
   mailtoHref,
+  panelView,
   senderFirstName,
 } from "./follow-up"
 
@@ -60,7 +61,7 @@ describe("buildFollowUpPrompt", () => {
     const p = buildFollowUpPrompt(input, { intent: "x".repeat(300), tone: "friendly", sender: null })
     expect(p.user).toContain("x".repeat(FOLLOW_UP_LIMITS.intentChars))
     expect(p.user).not.toContain("x".repeat(FOLLOW_UP_LIMITS.intentChars + 1))
-    expect(p.user).not.toContain("Sign as:")
+    expect(p.user).not.toContain("Sign as: x")
   })
 
   it("without an intent, follows up on the most recent activity", () => {
@@ -107,5 +108,35 @@ describe("logContentFor", () => {
   it("formats the email and caps it at 5,000 characters", () => {
     expect(logContentFor({ subject: "S", body: "B" })).toBe("Subject: S\n\nB")
     expect(logContentFor({ subject: "S", body: "b".repeat(6000) })).toHaveLength(FOLLOW_UP_LIMITS.logChars)
+  })
+})
+
+describe("follow-up review fixes", () => {
+  it("without a sender, tells the model to end without a name", () => {
+    const p = buildFollowUpPrompt(input, { tone: "friendly", sender: null })
+    expect(p.user).toContain("Sign as: (end without a name)")
+  })
+
+  it("keeps an edited draft visible when a re-draft fails or finds no history", () => {
+    expect(panelView({ pending: false, error: "Couldn't draft an email. Try again.", noHistory: false, hasDraft: true })).toEqual({
+      skeleton: false,
+      notice: "error",
+      showDraft: true,
+    })
+    expect(panelView({ pending: false, error: null, noHistory: true, hasDraft: true })).toEqual({
+      skeleton: false,
+      notice: "no-history",
+      showDraft: true,
+    })
+    expect(panelView({ pending: true, error: null, noHistory: false, hasDraft: true })).toEqual({
+      skeleton: true,
+      notice: null,
+      showDraft: false,
+    })
+    expect(panelView({ pending: false, error: null, noHistory: false, hasDraft: false })).toEqual({
+      skeleton: false,
+      notice: null,
+      showDraft: false,
+    })
   })
 })

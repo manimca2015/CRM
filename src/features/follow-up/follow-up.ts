@@ -43,7 +43,8 @@ export function buildFollowUpPrompt(
   const lines = [
     `Purpose: ${intent || "follow up on the most recent activity"}`,
     `Tone: ${opts.tone}`,
-    ...(opts.sender ? [`Sign as: ${opts.sender}`] : []),
+    // Without this the model may sign as the record owner, who may not be sending it.
+    `Sign as: ${opts.sender ?? "(end without a name)"}`,
   ]
   return { system: SYSTEM_INSTRUCTIONS, user: `${lines.join("\n")}\n\n${buildSummaryPrompt(input).user}` }
 }
@@ -62,6 +63,23 @@ export function mailtoHref(to: string, draft: FollowUpDraft): { href: string; bo
   return full.length <= FOLLOW_UP_LIMITS.mailtoChars
     ? { href: full, bodyIncluded: true }
     : { href: base, bodyIncluded: false }
+}
+
+export type PanelView = { skeleton: boolean; notice: "error" | "no-history" | null; showDraft: boolean }
+
+/**
+ * What the panel shows. A failed or empty re-draft shows its notice above the
+ * current draft instead of replacing it, so the person's edits stay usable.
+ */
+export function panelView(state: {
+  pending: boolean
+  error: string | null
+  noHistory: boolean
+  hasDraft: boolean
+}): PanelView {
+  if (state.pending) return { skeleton: true, notice: null, showDraft: false }
+  const notice = state.error ? "error" : state.noHistory ? "no-history" : null
+  return { skeleton: false, notice, showDraft: state.hasDraft }
 }
 
 /** Activity text when the person logs the email they sent. */

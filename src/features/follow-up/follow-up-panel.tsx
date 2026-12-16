@@ -11,7 +11,7 @@ import { logActivity } from "@/features/activities/actions"
 import { useAction } from "@/features/settings/use-action"
 import { NativeSelect } from "@/features/tasks/native-select"
 import { draftFollowUp } from "./actions"
-import { FOLLOW_UP_LIMITS, logContentFor, mailtoHref, type FollowUpDraft, type FollowUpTone } from "./follow-up"
+import { FOLLOW_UP_LIMITS, logContentFor, mailtoHref, panelView, type FollowUpDraft, type FollowUpTone } from "./follow-up"
 
 const FAILED = "Couldn't draft an email. Try again."
 const NO_HISTORY = "Not enough history to draft from."
@@ -102,6 +102,7 @@ export function FollowUpPanel({ kind, id }: { kind: "contact" | "deal"; id: stri
   }
 
   const ready = draft && draft.subject.trim() && draft.body.trim()
+  const view = panelView({ pending: draftAction.pending, error: draftError, noHistory, hasDraft: draft !== null })
 
   return (
     <section
@@ -145,21 +146,24 @@ export function FollowUpPanel({ kind, id }: { kind: "contact" | "deal"; id: stri
         </div>
 
         <div aria-live="polite">
-          {draftAction.pending ? (
+          {view.skeleton && (
             <div className="space-y-2">
               <Skeleton className="h-9 w-full" />
               <Skeleton className="h-32 w-full" />
             </div>
-          ) : draftError ? (
-            <p role="alert" className="text-sm text-destructive">
+          )}
+          {view.notice === "error" && (
+            <p role="alert" className="mb-2 text-sm text-destructive">
               {draftError}
             </p>
-          ) : noHistory ? (
-            <p className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm text-muted-foreground">
+          )}
+          {view.notice === "no-history" && (
+            <p className="mb-2 flex items-start gap-2 rounded-lg border px-3 py-2 text-sm text-muted-foreground">
               <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
               {NO_HISTORY} Add a purpose above, or log a call, email or meeting on this {kind} first.
             </p>
-          ) : draft ? (
+          )}
+          {view.skeleton ? null : view.showDraft && draft ? (
             <div className="space-y-2">
               <Input
                 aria-label="Subject"
@@ -216,7 +220,7 @@ export function FollowUpPanel({ kind, id }: { kind: "contact" | "deal"; id: stri
               </div>
               <p className="text-xs text-muted-foreground">Generated just now · not sent</p>
             </div>
-          ) : (
+          ) : view.notice ? null : (
             <p className="text-sm text-muted-foreground">
               Draft a follow-up email from this {kind}&apos;s history. You edit it and send it yourself.
             </p>
