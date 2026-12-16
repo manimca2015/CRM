@@ -9,6 +9,7 @@ import { Attachments } from "@/features/attachments/attachments"
 import { listCompanyOptions, listMemberOptions } from "@/features/shared/options"
 import { listTagOptions, tagsForContacts } from "@/features/tags/queries"
 import { TagEditor } from "@/features/tags/tag-editor"
+import { FollowUpPanel } from "@/features/follow-up/follow-up-panel"
 import { SummaryPanel } from "@/features/summary/summary-panel"
 import { isAiAvailable } from "@/lib/ai"
 import { requireTenantContext } from "@/lib/context"
@@ -118,6 +119,7 @@ export async function ContactDetail({ params }: { params: Promise<{ id: string }
 
         <div className="space-y-4 lg:col-span-2">
           {isAiAvailable(ctx.tenant.settings) && <SummaryPanel kind="contact" id={contact.id} />}
+          {isAiAvailable(ctx.tenant.settings) && <FollowUpPanel kind="contact" id={contact.id} />}
           <Suspense fallback={<SectionSkeleton />}>
             <ActivityTimeline contactId={contact.id} />
           </Suspense>

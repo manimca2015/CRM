@@ -15,6 +15,7 @@ import {
 } from "@/features/shared/options"
 import { requireTenantContext, type TenantContext } from "@/lib/context"
 import { formatCurrency, formatDate } from "@/lib/format"
+import { FollowUpPanel } from "@/features/follow-up/follow-up-panel"
 import { NextStepsPanel } from "@/features/next-steps/next-steps-panel"
 import { SummaryPanel } from "@/features/summary/summary-panel"
 import { isAiAvailable } from "@/lib/ai"
@@ -151,6 +152,7 @@ export async function DealDetailPage({ params }: { params: Promise<{ id: string 
 
           {isAiAvailable(ctx.tenant.settings) && <SummaryPanel kind="deal" id={deal.id} />}
           {isAiAvailable(ctx.tenant.settings) && stage?.kind === "open" && <NextStepsPanel dealId={deal.id} />}
+          {isAiAvailable(ctx.tenant.settings) && <FollowUpPanel kind="deal" id={deal.id} />}
           <Suspense fallback={<PanelSkeleton rows={4} />}>
             <ActivityTimeline dealId={deal.id} />
           </Suspense>
