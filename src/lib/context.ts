@@ -3,6 +3,7 @@ import "server-only"
 import { and, eq } from "drizzle-orm"
 import { headers } from "next/headers"
 import { notFound, redirect } from "next/navigation"
+import { connection } from "next/server"
 import { cache } from "react"
 import { tenantMembers } from "@/db/schema"
 import { getAuth } from "@/lib/auth"
@@ -70,6 +71,11 @@ type ContextState =
 
 const loadContext = cache(async (): Promise<ContextState> => {
   const tenant = await getCurrentTenant()
+  // Wait for the real request before touching the database. Opening a fresh
+  // pooled connection starts a WebSocket, whose handshake calls
+  // crypto.randomBytes synchronously; during a prerender Next.js rejects that
+  // as an unstable value ("blocking-prerender-random").
+  await connection()
   const user = await getSessionUser()
   if (!user) return { status: "signed-out", tenant }
 
