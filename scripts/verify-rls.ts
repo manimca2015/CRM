@@ -7,7 +7,7 @@
 // write the other's rows even when the query itself has NO tenant filter,
 // and that a rep only reaches records they own. Exits non-zero on any leak.
 
-import { and, eq, inArray, ne, sql } from "drizzle-orm"
+import { and, eq, ne, sql } from "drizzle-orm"
 import {
   companies,
   contacts,
@@ -189,10 +189,20 @@ async function main() {
     await db
       .insert(contactTags)
       .values({ tenantId: demo.id, contactId: foreignContacts[0].id, tagId: foreignTag.id })
-    demoPair = [foreignContacts[0].id, foreignContacts[1].id].sort() as [string, string]
-    await db
+    const pair = [foreignContacts[0].id, foreignContacts[1].id].sort() as [string, string]
+    const isPair = and(
+      eq(duplicateDismissals.tenantId, demo.id),
+      eq(duplicateDismissals.contactA, pair[0]),
+      eq(duplicateDismissals.contactB, pair[1])
+    )
+    // The pair may already be dismissed in real demo data: reuse it for the checks,
+    // but only remember (and later delete) the row if this run inserted it.
+    const insertedDismissal = await db
       .insert(duplicateDismissals)
-      .values({ tenantId: demo.id, contactA: demoPair[0], contactB: demoPair[1] })
+      .values({ tenantId: demo.id, contactA: pair[0], contactB: pair[1] })
+      .onConflictDoNothing()
+      .returning()
+    if (insertedDismissal.length === 1) demoPair = pair
 
     const ownerSeesTag = await withTenantDb(asDemoOwner, (tx) =>
       tx.select().from(contactTags).where(eq(contactTags.tagId, foreignTag.id)))
@@ -202,10 +212,10 @@ async function main() {
     check("rep cannot see contact tags on contacts they do not own", repSeesTag.length === 0)
 
     const ownerSeesDismissal = await withTenantDb(asDemoOwner, (tx) =>
-      tx.select().from(duplicateDismissals).where(eq(duplicateDismissals.contactA, demoPair![0])))
+      tx.select().from(duplicateDismissals).where(isPair))
     check("control: the owner sees the seeded duplicate dismissal", ownerSeesDismissal.length === 1)
     const repSeesDismissal = await withTenantDb(asDemoRep, (tx) =>
-      tx.select().from(duplicateDismissals).where(eq(duplicateDismissals.contactA, demoPair![0])))
+      tx.select().from(duplicateDismissals).where(isPair))
     check("rep cannot see duplicate dismissals for contacts they do not own", repSeesDismissal.length === 0)
 
     // --- Plan-limit counters are tenant-wide even for a rep, and never cross tenants ---
@@ -231,9 +241,16 @@ async function main() {
     check("with no tenant bound, nothing is visible", unbound.length === 0)
   } finally {
     if (demoPair) {
+      // Exactly the row this run inserted, never other dismissals sharing a contact.
       await db
         .delete(duplicateDismissals)
-        .where(and(eq(duplicateDismissals.tenantId, demo.id), inArray(duplicateDismissals.contactA, [demoPair[0]])))
+        .where(
+          and(
+            eq(duplicateDismissals.tenantId, demo.id),
+            eq(duplicateDismissals.contactA, demoPair[0]),
+            eq(duplicateDismissals.contactB, demoPair[1])
+          )
+        )
     }
     if (demoTagId) await db.delete(tags).where(eq(tags.id, demoTagId)) // contact_tags rows cascade
     await db.delete(tenants).where(eq(tenants.id, other.id))
