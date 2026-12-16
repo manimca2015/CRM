@@ -39,7 +39,8 @@ export function maskDetails(text: string): { masked: string; tokens: MaskTokens 
   const masked = text
     .replace(EMAIL_RE, (match) => tokenFor("E", match))
     .replace(PHONE_CANDIDATE_RE, (match) => {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(match)) return match
+      // Dates stay readable so the AI can work out due dates.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(match) || /^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(match)) return match
       return match.replace(/\D/g, "").length >= 7 ? tokenFor("P", match) : match
     })
   return { masked, tokens }
@@ -80,7 +81,18 @@ export function cleanTidyResult(raw: RawTidy, tokens: MaskTokens, today: string)
     }))
     .filter((item) => item.title)
     .slice(0, NOTE_CLEANUP_LIMITS.items)
-  return { note, actionItems }
+  const result = { note, actionItems }
+  // Limits can cut the only copy of a detail; check the text the person will see.
+  const shown = composeNote(result)
+  return tokens.every(([, value]) => shown.includes(value)) ? result : null
+}
+
+/** The preview only while the composer still holds the text it was made from. */
+export function currentPreview(
+  preview: { source: string; result: TidyResult } | null,
+  content: string
+): TidyResult | null {
+  return preview && preview.source === content ? preview.result : null
 }
 
 /** The text that goes into the composer: the note, then an action items list. */

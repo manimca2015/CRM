@@ -4,6 +4,7 @@ import {
   buildTidyPrompt,
   cleanTidyResult,
   composeNote,
+  currentPreview,
   maskDetails,
   restoreDetails,
 } from "./note-cleanup"
@@ -109,5 +110,31 @@ describe("composeNote", () => {
     const out = composeNote({ note: "n".repeat(6000), actionItems: [{ title: "keep me", dueDate: null }] })
     expect(out).toHaveLength(NOTE_CLEANUP_LIMITS.maxChars)
     expect(out.endsWith("- keep me")).toBe(true)
+  })
+})
+
+describe("note-cleanup review fixes", () => {
+  const tokens: Array<[string, string]> = [["[[P1]]", "+91 98765 43210"]]
+
+  it("refuses a result whose only copy of a detail is dropped by the item limit", () => {
+    const items = Array.from({ length: 5 }, () => ({ title: "Follow up", dueDate: null }))
+    items.push({ title: "Call [[P1]] about the contract", dueDate: null })
+    expect(cleanTidyResult({ note: "Spoke with Ann.", actionItems: items }, tokens, today)).toBeNull()
+  })
+
+  it("refuses a result whose only copy of a detail is cut from a long title", () => {
+    const title = `${"x".repeat(250)} [[P1]]`
+    expect(cleanTidyResult({ note: "Spoke with Ann.", actionItems: [{ title, dueDate: null }] }, tokens, today)).toBeNull()
+  })
+
+  it("does not mask day-first dates, so the AI can read them", () => {
+    expect(maskDetails("finance approval by 18.12.2026 or 18-12-2026 or 18/12/2026").tokens).toHaveLength(0)
+  })
+
+  it("hides a preview once the text it was made from has changed", () => {
+    const result = { note: "Tidy.", actionItems: [] }
+    expect(currentPreview({ source: "rough note", result }, "rough note")).toBe(result)
+    expect(currentPreview({ source: "rough note", result }, "rough note, and more")).toBeNull()
+    expect(currentPreview(null, "anything")).toBeNull()
   })
 })

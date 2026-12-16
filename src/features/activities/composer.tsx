@@ -23,7 +23,7 @@ import { fromLocalInputValue } from "@/features/tasks/datetime"
 import { NativeSelect } from "@/features/tasks/native-select"
 import { localDueAt } from "@/features/next-steps/next-steps"
 import { tidyNote } from "@/features/note-cleanup/actions"
-import { NOTE_CLEANUP_LIMITS, composeNote, type TidyItem, type TidyResult } from "@/features/note-cleanup/note-cleanup"
+import { NOTE_CLEANUP_LIMITS, composeNote, currentPreview, type TidyItem, type TidyResult } from "@/features/note-cleanup/note-cleanup"
 import { ActionItemChecklist, TidyPreview } from "@/features/note-cleanup/tidy-preview"
 import type { PersonOption } from "@/features/tasks/types"
 import { logActivity } from "./actions"
@@ -69,7 +69,8 @@ export function ActivityComposer({
   const [errors, setErrors] = useState<Record<string, string[]>>({})
   const [pending, startTransition] = useTransition()
   const [tidying, startTidy] = useTransition()
-  const [preview, setPreview] = useState<TidyResult | null>(null)
+  // Tied to the text it was made from, so later typing is never overwritten.
+  const [preview, setPreview] = useState<{ source: string; result: TidyResult } | null>(null)
   // Action items from an accepted tidy-up; checked ones become tasks on log.
   const [items, setItems] = useState<TidyItem[]>([])
   const [checked, setChecked] = useState<Set<number>>(new Set())
@@ -126,20 +127,23 @@ export function ActivityComposer({
   }
 
   function runTidy() {
+    const source = content
     startTidy(async () => {
-      const result = await tidyNote({ text: content, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+      const result = await tidyNote({ text: source, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
       if (!result.ok) {
         toast.error(result.fieldErrors ? "Couldn't tidy this note. Try again." : result.error)
         return
       }
-      setPreview(result.data)
+      setPreview({ source, result: result.data })
     })
   }
 
+  const shownPreview = currentPreview(preview, content)
+
   function acceptTidied() {
-    if (!preview) return
-    setContent(composeNote(preview))
-    setItems(preview.actionItems)
+    if (!shownPreview) return
+    setContent(composeNote(shownPreview))
+    setItems(shownPreview.actionItems)
     setChecked(new Set())
     setPreview(null)
   }
@@ -250,8 +254,8 @@ export function ActivityComposer({
         </div>
       )}
 
-      {preview && type !== "task" && (
-        <TidyPreview result={preview} onUse={acceptTidied} onDiscard={() => setPreview(null)} />
+      {shownPreview && type !== "task" && (
+        <TidyPreview result={shownPreview} onUse={acceptTidied} onDiscard={() => setPreview(null)} />
       )}
 
       {items.length > 0 && type !== "task" && (
