@@ -15,6 +15,8 @@ import {
 } from "@/features/shared/options"
 import { requireTenantContext, type TenantContext } from "@/lib/context"
 import { formatCurrency, formatDate } from "@/lib/format"
+import { SummaryPanel } from "@/features/summary/summary-panel"
+import { isAiAvailable } from "@/lib/ai"
 import { can } from "@/lib/permissions"
 import { DealsBoard } from "./board"
 import { DealActions } from "./deal-actions"
@@ -146,6 +148,7 @@ export async function DealDetailPage({ params }: { params: Promise<{ id: string 
             </dl>
           </section>
 
+          {isAiAvailable(ctx.tenant.settings) && <SummaryPanel kind="deal" id={deal.id} />}
           <Suspense fallback={<PanelSkeleton rows={4} />}>
             <ActivityTimeline dealId={deal.id} />
           </Suspense>
