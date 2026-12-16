@@ -1,12 +1,14 @@
 "use server"
 
+import { randomUUID } from "node:crypto"
 import { and, eq, inArray, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
-import { companies, contacts } from "@/db/schema"
+import { companies, contactTags, contacts, tags } from "@/db/schema"
 import { ActionError, runTenantAction, type ActionResult } from "@/lib/action"
 import { tenantContactCount } from "@/features/shared/usage"
 import { getPlan, withinLimit } from "@/lib/plans"
+import { TAG_LIMITS } from "@/features/tags/tags"
 import { importCountry, isAiAvailable } from "@/lib/ai"
 import { claudeMappingCaller, suggestMapping, type SuggestedMapping } from "./ai-mapping"
 import {
@@ -80,6 +82,7 @@ export type ImportResult = {
   imported: number
   skipped: number
   companiesCreated: number
+  tagsCreated: number
   errors: RowError[]
 }
 
@@ -177,9 +180,51 @@ export async function importContacts(raw: unknown): Promise<ActionResult<ImportR
           }
         }
 
+        // Tags: reuse existing ones by name (any case), create the rest. Like the
+        // plan limit, the tag limit applies to the whole file.
+        const tagIds = new Map<string, string>()
+        let tagsCreated = 0
+        const tagNames = new Map<string, string>()
+        for (const record of fresh) {
+          for (const name of record.tags) {
+            if (!tagNames.has(name.toLowerCase())) tagNames.set(name.toLowerCase(), name)
+          }
+        }
+        if (tagNames.size > 0) {
+          const existing = await tx
+            .select({ id: tags.id, name: sql<string>`lower(${tags.name})` })
+            .from(tags)
+            .where(eq(tags.tenantId, ctx.tenant.id))
+          for (const row of existing) tagIds.set(row.name, row.id)
+          const missing = [...tagNames].filter(([key]) => !tagIds.has(key))
+          if (existing.length + missing.length > TAG_LIMITS.perTenant) {
+            throw new ActionError(
+              `This file would add ${missing.length} new tags, but a workspace can have at most ${TAG_LIMITS.perTenant} (${existing.length} used). Nothing was imported. Remove unused tags in Settings → Tags or use fewer tag names.`
+            )
+          }
+          if (missing.length > 0) {
+            // The advisory lock above serialises imports; a tag created at the
+            // same moment from a contact page is reused via the re-read below.
+            await tx
+              .insert(tags)
+              .values(missing.map(([, name]) => ({ tenantId: ctx.tenant.id, name })))
+              .onConflictDoNothing()
+            const all = await tx
+              .select({ id: tags.id, name: sql<string>`lower(${tags.name})` })
+              .from(tags)
+              .where(and(eq(tags.tenantId, ctx.tenant.id), inArray(sql`lower(${tags.name})`, missing.map(([key]) => key))))
+            for (const row of all) tagIds.set(row.name, row.id)
+            tagsCreated = missing.length
+          }
+        }
+
         for (const part of chunk(fresh, INSERT_CHUNK)) {
+          // Ids are made here so each row's tags can be linked without
+          // relying on the order of RETURNING.
+          const ids = part.map(() => randomUUID())
           await tx.insert(contacts).values(
-            part.map((record) => ({
+            part.map((record, i) => ({
+              id: ids[i],
               tenantId: ctx.tenant.id,
               ownerId: ctx.user.id,
               firstName: record.firstName,
@@ -190,9 +235,18 @@ export async function importContacts(raw: unknown): Promise<ActionResult<ImportR
               customFields: record.customFields,
             }))
           )
+          const links = part.flatMap((record, i) =>
+            record.tags.flatMap((name) => {
+              const tagId = tagIds.get(name.toLowerCase())
+              return tagId ? [{ tenantId: ctx.tenant.id, contactId: ids[i], tagId, createdBy: ctx.user.id }] : []
+            })
+          )
+          for (const linkPart of chunk(links, INSERT_CHUNK)) {
+            await tx.insert(contactTags).values(linkPart).onConflictDoNothing()
+          }
         }
 
-        return { imported: fresh.length, companiesCreated }
+        return { imported: fresh.length, companiesCreated, tagsCreated }
       })
 
       errors.sort((a, b) => a.line - b.line)

@@ -572,8 +572,9 @@ function ImportFlow({ onClose }: { onClose: () => void }) {
           {result
             ? `${count(result.imported, "contact")} imported, ${count(result.skipped, "row")} skipped` +
               (result.companiesCreated > 0
-                ? `, ${result.companiesCreated.toLocaleString("en-US")} ${result.companiesCreated === 1 ? "company" : "companies"} created.`
-                : ".")
+                ? `, ${result.companiesCreated.toLocaleString("en-US")} ${result.companiesCreated === 1 ? "company" : "companies"} created`
+                : "") +
+              (result.tagsCreated > 0 ? `, ${count(result.tagsCreated, "new tag")} created.` : ".")
             : ""}
         </DialogDescription>
       </DialogHeader>
@@ -631,6 +632,8 @@ function previewCell(
       return { value: record.phone ?? "", original: record.original.phone }
     case "company":
       return { value: record.company ?? "" }
+    case "tags":
+      return { value: record.tags.join("; ") }
     default: {
       if (!target.startsWith("custom:")) return { value: (raw ?? "").trim() }
       const value = record.customFields[target.slice("custom:".length)]

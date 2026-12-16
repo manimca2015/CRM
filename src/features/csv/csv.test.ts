@@ -16,6 +16,7 @@ import {
   neutralizeFormula,
   normalizeName,
   normalizePhone,
+  parseTagCell,
   phoneMatchKey,
   validateImportRows,
   type ImportRecord,
@@ -79,9 +80,15 @@ describe("importTargets / autoMapColumns", () => {
       "email",
       "phone",
       "company",
+      "tags",
       "custom:lead_source",
       "custom:score",
     ])
+  })
+
+  it("maps a tags column", () => {
+    expect(autoMapColumns(["Name", "Tags"], targets)).toEqual(["fullName", "tags"])
+    expect(autoMapColumns(["Name", "Labels"], targets)).toEqual(["fullName", "tags"])
   })
 
   it("maps common header spellings", () => {
@@ -150,6 +157,7 @@ describe("validateImportRows", () => {
         phone: "+14155550100",
         company: "Acme",
         customFields: { lead_source: "Web" },
+        tags: [],
         original: { phone: "+1 415 555 0100" },
       },
     ])
@@ -234,6 +242,49 @@ describe("validateImportRows", () => {
     })
     expect(valid).toEqual([])
     expect(errors).toHaveLength(2)
+  })
+})
+
+describe("parseTagCell", () => {
+  it("splits on semicolons and commas, tidies and de-duplicates case-insensitively", () => {
+    expect(parseTagCell(" VIP;  Lead ,vip , ;;Hot  lead ")).toEqual(["VIP", "Lead", "Hot lead"])
+  })
+
+  it("returns nothing for an empty cell", () => {
+    expect(parseTagCell("  ")).toEqual([])
+  })
+})
+
+describe("validateImportRows tags", () => {
+  it("puts parsed tags on the record", () => {
+    const { valid, errors } = validateImportRows({
+      columns: ["firstName", "tags"],
+      rows: [["Ava", "vip; lead"], ["Ben", ""]],
+      defs,
+    })
+    expect(errors).toEqual([])
+    expect(valid.map((r) => r.tags)).toEqual([["vip", "lead"], []])
+  })
+
+  it("rejects a tag over 40 characters", () => {
+    const { valid, errors } = validateImportRows({
+      columns: ["firstName", "tags"],
+      rows: [["Ava", `ok; ${"x".repeat(41)}`]],
+      defs,
+    })
+    expect(valid).toEqual([])
+    expect(errors[0].message).toMatch(/40 characters/)
+  })
+
+  it("rejects more than 20 tags on one row", () => {
+    const many = Array.from({ length: 21 }, (_, i) => `t${i}`).join(";")
+    const { valid, errors } = validateImportRows({
+      columns: ["firstName", "tags"],
+      rows: [["Ava", many]],
+      defs,
+    })
+    expect(valid).toEqual([])
+    expect(errors[0].message).toMatch(/20 tags/)
   })
 })
 
@@ -352,7 +403,7 @@ describe("mappingSample", () => {
 
 describe("flagFileDuplicates", () => {
   function record(line: number, phone: string | null): ImportRecord {
-    return { line, firstName: "A", lastName: "B", email: null, phone, company: null, customFields: {}, original: {} }
+    return { line, firstName: "A", lastName: "B", email: null, phone, company: null, customFields: {}, tags: [], original: {} }
   }
 
   it("flags a later row whose phone matches an earlier row", () => {
@@ -392,6 +443,7 @@ describe("applySkips", () => {
     phone: null,
     company: null,
     customFields: {},
+    tags: [],
     original: {},
   })
 

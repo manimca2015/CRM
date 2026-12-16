@@ -1,6 +1,7 @@
 import type { CustomFieldDef } from "@/db/schema"
 import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js"
 import { coerceCustomFields, type CustomFieldValues } from "@/features/contacts/custom-fields"
+import { TAG_LIMITS, normalizeTagName, tagNameError } from "@/features/tags/tags"
 
 // CSV import/export logic for contacts. Pure (no database, no DOM), so the
 // same validation runs in the browser for the preview and again on the server
@@ -44,7 +45,24 @@ const BUILT_IN_TARGETS: Array<ImportTarget & { aliases: string[] }> = [
   { key: "email", label: "Email", aliases: ["email", "emailaddress", "mail", "workemail"] },
   { key: "phone", label: "Phone", aliases: ["phone", "phonenumber", "mobile", "mobilephone", "tel", "telephone", "cell"] },
   { key: "company", label: "Company", aliases: ["company", "companyname", "organization", "organisation", "account", "employer"] },
+  { key: "tags", label: "Tags (separate with ; or ,)", aliases: ["tags", "tag", "labels", "label"] },
 ]
+
+/**
+ * Tag names in one CSV cell. Our export joins tags with "; "; other tools use
+ * commas, so both separate. Names are tidied and repeats (any case) dropped.
+ */
+export function parseTagCell(value: string): string[] {
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const part of value.split(/[;,]/)) {
+    const name = normalizeTagName(part)
+    if (!name || seen.has(name.toLowerCase())) continue
+    seen.add(name.toLowerCase())
+    names.push(name)
+  }
+  return names
+}
 
 const customTargetKey = (key: string) => `custom:${key}`
 const normalizeHeader = (header: string) => header.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
@@ -173,6 +191,8 @@ export type ImportRecord = {
   phone: string | null
   company: string | null
   customFields: CustomFieldValues
+  /** Tag names to put on the contact; existing tags are matched by name, case-insensitively. */
+  tags: string[]
   /** Pre-cleaning value, present only for fields that cleaning changed. */
   original: { firstName?: string; lastName?: string; phone?: string }
 }
@@ -323,6 +343,13 @@ export function validateImportRows(input: {
     const coerced = coerceCustomFields(defs, custom)
     problems.push(...Object.values(coerced.errors))
 
+    const tags = parseTagCell(cells.tags ?? "")
+    const badTag = tags.find((name) => tagNameError(name))
+    if (badTag) problems.push(`Tag "${badTag.slice(0, 40)}…" is too long. Use ${TAG_LIMITS.nameMax} characters or fewer.`)
+    if (tags.length > TAG_LIMITS.perContact) {
+      problems.push(`A contact can have at most ${TAG_LIMITS.perContact} tags (this row has ${tags.length}).`)
+    }
+
     if (problems.length === 0 && email) {
       const firstSeen = emailLines.get(email)
       if (firstSeen !== undefined) {
@@ -344,6 +371,7 @@ export function validateImportRows(input: {
       phone: phone || null,
       company: company || null,
       customFields: coerced.values,
+      tags,
       original,
     })
   })

@@ -3,6 +3,7 @@ import { customInputValue } from "@/features/contacts/custom-fields"
 import { fetchContactPage, parseContactFilters } from "@/features/contacts/queries"
 import type { Cursor } from "@/features/contacts/search"
 import { csvRow } from "@/features/csv/csv"
+import { tagsForContacts } from "@/features/tags/queries"
 import { getTenantContext } from "@/lib/context"
 import { can } from "@/lib/permissions"
 
@@ -10,7 +11,7 @@ const BATCH = 1000
 
 /**
  * Streams the contacts matching the current list filters (`q`, `owner`,
- * `company`) as CSV. Read in keyset batches so memory stays flat however many
+ * `company`, `tag`) as CSV, tags included. Read in keyset batches so memory stays flat however many
  * contacts there are. Every cell goes through `csvRow`, which neutralises
  * spreadsheet formulas.
  */
@@ -45,6 +46,7 @@ export async function GET(request: NextRequest) {
                   "Company",
                   "Owner",
                   "Created",
+                  "Tags",
                   ...defs.map((def) => def.label),
                 ])
             )
@@ -58,6 +60,7 @@ export async function GET(request: NextRequest) {
 
         const rows = await fetchContactPage(ctx, filters, cursor, BATCH)
         if (rows.length > 0) {
+          const rowTags = await tagsForContacts(ctx, rows.map((row) => row.id))
           controller.enqueue(
             encoder.encode(
               rows
@@ -70,6 +73,8 @@ export async function GET(request: NextRequest) {
                     row.companyName,
                     row.ownerName,
                     row.createdAt.toISOString().slice(0, 10),
+                    // "; " matches what the importer splits on.
+                    (rowTags.get(row.id) ?? []).map((tag) => tag.name).join("; "),
                     // Raw values (ISO dates, plain numbers) so the file re-imports cleanly.
                     ...defs.map((def) => customInputValue(row.customFields[def.key])),
                   ])
