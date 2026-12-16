@@ -66,8 +66,8 @@ export function safeTimeZone(zone: string | null | undefined): string {
   }
 }
 
-const EMAIL_RE = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g
-const PHONE_CANDIDATE_RE = /\+?\(?\d[\d\s().-]{5,}\d/g
+export const EMAIL_RE = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g
+export const PHONE_CANDIDATE_RE = /\+?\(?\d[\d\s().-]{5,}\d/g
 
 /** Replaces email addresses and phone-like numbers (7+ digits, not ISO dates) in free text. */
 export function redactContactDetails(text: string): string {
